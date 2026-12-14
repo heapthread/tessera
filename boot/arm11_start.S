@@ -7,6 +7,13 @@ _start:
     mrc  p15, 0, r0, c0, c0, 5      @ MPIDR
     ands r0, r0, #3
     bne  park
+    msr  cpsr_c, #0xD2              @ IRQ mode
+    ldr  sp, =__irq_stack_top
+    msr  cpsr_c, #0xD7              @ abort mode
+    ldr  sp, =__abt_stack_top
+    msr  cpsr_c, #0xDB              @ undefined mode
+    ldr  sp, =__und_stack_top
+    msr  cpsr_c, #0xD3              @ SVC mode
     ldr  sp, =__stack_top
     ldr  r0, =__bss_start
     ldr  r1, =__bss_end

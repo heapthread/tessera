@@ -1,0 +1,45 @@
+/* PXI message protocol shared by ARM9 and ARM11. Layout documented in docs/pxi.md. */
+#ifndef TESSERA_PXI_PROTO_H
+#define TESSERA_PXI_PROTO_H
+#include <stdint.h>
+
+typedef struct {
+    uint16_t service;
+    uint16_t cmd;
+    uint32_t tag;
+    uint32_t len;        /* bytes of args[] that are meaningful */
+    uint32_t args[4];
+} pxi_msg_t;
+_Static_assert(sizeof(pxi_msg_t) == 28, "pxi_msg_t layout");
+
+#define PXI_SVC_SYS      0u
+#define PXI_CMD_PING     0u
+#define PXI_CMD_REPLY    0x8000u    /* reply cmd = request cmd | PXI_CMD_REPLY */
+#define PXI_CMD_ERROR    0xFFFFu    /* args[0] = PXI_ERR_*, e.g. unknown service */
+#define PXI_PONG_MAGIC   0x504F4E47u /* 'PONG' in args[3] of a ping reply */
+
+/* Return codes (negative = error) */
+#define PXI_OK            0
+#define PXI_ERR_TIMEOUT  (-1)   /* remote did not answer in time: hung or absent */
+#define PXI_ERR_FULL     (-2)   /* ring full */
+#define PXI_ERR_REMOTE   (-3)   /* remote reported a fault via sync byte */
+#define PXI_ERR_PROTO    (-4)   /* error reply / bad reply */
+#define PXI_ERR_CORRUPT  (-5)   /* ring indices inconsistent */
+#define PXI_ERR_EMPTY    (-6)
+
+/* PXI_SYNC byte values (docs/pxi.md) */
+#define PXI_ST_ARM11_READY 0xA1u   /* ARM11: rings initialised */
+#define PXI_ST_ARM9_ATTACH 0xA9u   /* ARM9: attached to rings */
+#define PXI_ST_ARM9_ALIVE  0xB0u   /* ARM9 entered arm9_main, PXI up */
+#define PXI_ST_ARM9_IRQ_ON 0xB1u   /* ARM9 vectors installed, IRQs unmasked */
+#define PXI_ST_FAULT_BASE  0xE0u   /* 0xE0|n: CPU took exception n */
+
+/* Shared memory: AXIWRAM, reachable by both CPUs. Tessera's own choice, see docs/memory-map.md. */
+#define PXI_SHARED_BASE  0x1FFE0000u
+#define PXI_SHARED_MAGIC 0x49585054u  /* 'TPXI' */
+
+/* doorbell words sent through the FIFO */
+#define PXI_BELL_REQ 0x51455221u
+#define PXI_BELL_REP 0x50455221u
+
+#endif

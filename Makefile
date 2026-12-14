@@ -17,7 +17,7 @@ all: $(B)/tessera.firm
 
 ARM9_SRC  := boot/arm9_start.S boot/arm9_vectors.S arm9/main.c arm9/irq.c arm9/timer.c arm9/i2c.c arm9/spi.c arm9/svc.c \
              drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c
-ARM11_SRC := boot/arm11_start.S boot/arm11_vectors.S arm11/main.c arm11/mmu.c arm11/gic.c arm11/timer.c \
+ARM11_SRC := boot/arm11_start.S boot/arm11_vectors.S arm11/main.c arm9/i2c.c arm9/spi.c arm11/mmu.c arm11/gic.c arm11/timer.c \
              drivers/fb.c drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c ui/text.c
 
 $(B)/arm9.elf: $(ARM9_SRC) arm9/arm9.ld

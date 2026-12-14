@@ -8,6 +8,8 @@
 #include "parse.h"
 #include "hw/hid.h"
 #include "hw/mcu.h"
+#include "hw/i2c.h"
+#include "../arm9/svc.h"
 #include "../ui/text.h"
 
 void mmu_init(void);
@@ -110,11 +112,128 @@ static void marker(const fb_t *fb, uint32_t x, uint32_t y, uint32_t c)
     fb_rect(fb, x0, y0, 11, 11, c);
 }
 
-static int call(uint16_t svc, uint16_t cmd, uint32_t a0, pxi_msg_t *rep, uint32_t tmo)
+static int call2(uint16_t svc, uint16_t cmd, uint32_t a0, uint32_t a1, pxi_msg_t *rep, uint32_t tmo)
 {
-    uint32_t args[4] = { a0, 0, 0, 0 };
+    uint32_t args[4] = { a0, a1, 0, 0 };
     return pxi11_call(svc, cmd, args, rep, tmo);
 }
+static int call(uint16_t svc, uint16_t cmd, uint32_t a0, pxi_msg_t *rep, uint32_t tmo) { return call2(svc, cmd, a0, 0, rep, tmo); }
+
+/* ---- MCU / codec path selection. M2 hardware test: ARM9 I2C bus 1 returned zeros and ARM9 SPI returned 0xFF, so every
+ * (CPU, bus) combination is probed and the first plausible one is used. Probes are read-only. ---- */
+enum { CPU_NONE = 0, CPU_A9 = 9, CPU_A11 = 11 };
+typedef struct { int cpu; uint32_t bus; mcu_diag_t d; int rc; } mprobe_t;
+static mprobe_t mp[4];                         /* A9.B1 A9.B2 A11.B1 A11.B2 */
+static int mcu_cpu = CPU_NONE; static uint32_t mcu_busno;
+
+static uint32_t base_of(uint32_t bus) { return bus == 2 ? I2C_BUS2_BASE : I2C_BUS1_BASE; }
+
+static int mcu_plausible(const mprobe_t *p) { return p->d.ok == 7 && p->d.pct >= 1 && p->d.pct <= 100; }
+
+static void mcu_probe_all(void)
+{
+    pxi_msg_t rep;
+    for (int i = 0; i < 4; i++) {
+        mp[i].cpu = (i < 2) ? CPU_A9 : CPU_A11;
+        mp[i].bus = (i & 1) + 1;
+        mp[i].rc = 0;
+        if (mp[i].cpu == CPU_A9) {
+            int rc = call(PXI_SVC_MCU, MCU_CMD_PROBE, mp[i].bus, &rep, 1500);
+            mp[i].rc = rc;
+            if (rc == PXI_OK) {
+                mp[i].d.ok = rep.args[0] & 0xFFu; mp[i].d.ver = (rep.args[0] >> 8) & 0xFFu;
+                mp[i].d.pct = (rep.args[0] >> 16) & 0xFFu; mp[i].d.flags = (rep.args[0] >> 24) & 0xFFu;
+                mp[i].d.cnt = rep.args[1] & 0xFFu;
+            } else { mp[i].d.ok = 0; mp[i].d.ver = mp[i].d.pct = mp[i].d.flags = mp[i].d.cnt = 0; }
+        } else {
+            mcu_probe(base_of(mp[i].bus), &mp[i].d);
+        }
+    }
+    mcu_cpu = CPU_NONE;
+    for (int i = 0; i < 4 && mcu_cpu == CPU_NONE; i++)
+        if (mcu_plausible(&mp[i])) { mcu_cpu = mp[i].cpu; mcu_busno = mp[i].bus; }
+}
+
+/* status read: bad mask, pct, flags, events */
+static int mcu_status(uint32_t *bad, uint32_t *pct, uint32_t *fl, uint32_t *ev)
+{
+    if (mcu_cpu == CPU_A11) {
+        uint8_t p = 0, f = 0, e = 0; uint32_t b = 0, base = base_of(mcu_busno);
+        if (!mcu_read(base, MCU_REG_BATTERY_PCT, &p)) b |= 1;
+        if (!mcu_read(base, MCU_REG_FLAGS, &f)) b |= 2;
+        if (!mcu_read(base, MCU_REG_EVENTS, &e)) b |= 4;
+        *bad = b; *pct = p; *fl = f; *ev = e;
+        return PXI_OK;
+    }
+    pxi_msg_t rep;
+    int rc = call(PXI_SVC_MCU, MCU_CMD_STATUS, mcu_busno, &rep, 100);
+    if (rc != PXI_OK) return rc;
+    *bad = rep.args[0]; *pct = rep.args[1] & 0xFFu; *fl = (rep.args[1] >> 8) & 0xFFu; *ev = (rep.args[1] >> 16) & 0xFFu;
+    return PXI_OK;
+}
+
+static int mcu_led(uint32_t rgb)
+{
+    if (mcu_cpu == CPU_A11) {
+        uint8_t p[MCU_LED_BYTES];
+        led_pattern_solid((uint8_t)rgb, (uint8_t)(rgb >> 8), (uint8_t)(rgb >> 16), p);
+        return mcu_write_led(base_of(mcu_busno), p);
+    }
+    pxi_msg_t rep;
+    int rc = call2(PXI_SVC_MCU, MCU_CMD_LED, rgb, mcu_busno, &rep, 300);
+    return rc == PXI_OK && rep.args[0] == 1;
+}
+
+/* codec: which CPU owns it */
+static int cdc_cpu = CPU_NONE;
+static uint32_t cdc_diag[2];                   /* [0] A11, [1] A9: status | r26<<8 | init_ok<<16 */
+
+static void codec_select(void)
+{
+    uint8_t buf[CDC_ADC_BYTES], r26 = 0xFF;
+    pxi_msg_t rep;
+    cdc_cpu = CPU_NONE;
+    int ok = codec_init();
+    int st = codec_read(buf, &r26);
+    cdc_diag[0] = (uint32_t)st | ((uint32_t)r26 << 8) | ((uint32_t)ok << 16);
+    if (ok && r26 != 0xFF && st != CODEC_SPI_ERR) { cdc_cpu = CPU_A11; return; }
+    int rc = call(PXI_SVC_HID, HID_CMD_CODEC_INIT, 0, &rep, 1000);
+    ok = (rc == PXI_OK && rep.args[0] == 1);
+    rc = call(PXI_SVC_HID, HID_CMD_CODEC_READ, 0, &rep, 200);
+    st = (rc == PXI_OK) ? (int)(rep.args[0] & 0xFFu) : 9;
+    uint32_t r = (rc == PXI_OK) ? ((rep.args[0] >> 8) & 0xFFu) : 0xFFu;
+    cdc_diag[1] = (uint32_t)st | (r << 8) | ((uint32_t)ok << 16);
+    if (ok && r != 0xFF && st != CODEC_SPI_ERR && st != 9) cdc_cpu = CPU_A9;
+}
+
+/* returns PXI_OK if a reply was obtained; sets st/r26 and raw values when st == CODEC_OK */
+static int codec_poll(uint32_t *st, uint32_t *r26, uint32_t *tx, uint32_t *ty, uint32_t *cx, uint32_t *cy)
+{
+    if (cdc_cpu == CPU_A11) {
+        uint8_t buf[CDC_ADC_BYTES], r = 0xFF;
+        int c = codec_read(buf, &r);
+        *st = (uint32_t)c; *r26 = r;
+        if (c == CODEC_OK) {
+            cdc_adc_t a; int32_t x, y; uint16_t rx, ry;
+            cdc_decode(buf, &a); cdc_cpad(&a, &x, &y, &rx, &ry);
+            *tx = a.tx[0]; *ty = a.ty[0]; *cx = rx; *cy = ry;
+        }
+        return PXI_OK;
+    }
+    pxi_msg_t rep;
+    int rc = call(PXI_SVC_HID, HID_CMD_CODEC_READ, 0, &rep, 50);
+    if (rc != PXI_OK) return rc;
+    *st = rep.args[0] & 0xFFu; *r26 = (rep.args[0] >> 8) & 0xFFu;
+    if (*st == 0) { *tx = rep.args[1] & 0xFFFFu; *ty = rep.args[1] >> 16; *cx = rep.args[2] & 0xFFFFu; *cy = rep.args[2] >> 16; }
+    return PXI_OK;
+}
+
+static void dline(uint32_t y, const char *s, uint32_t color)
+{
+    fb_rect(&bot, 8, y, 304, 10, BOT_BG);
+    text_draw(&bot, 8, y, 1, color, s);
+}
+static void hex2(char *d, uint32_t v) { char h[9]; fmt_hex32(h, v); d[0] = h[6]; d[1] = h[7]; d[2] = 0; }
 
 void arm11_main(void)
 {
@@ -142,15 +261,14 @@ void arm11_main(void)
     uint32_t calls = 0, errs = 0;
 
     pxi_msg_t rep;
-    int mcu_bus = -1, codec_ok = -1;           /* -1 = not tried yet */
-    uint32_t last_hid = 0, last_mcu = 0, last_retry = 0, last_ui = 0;
-    uint32_t pressed = 0, prev_pressed = 0, socinfo = 0;
+    uint32_t last_hid = 0, last_mcu = 0, last_retry = 0, last_ui = 0, last_diag = 0xFFFFFFFFu, last_sel = 0;
+    uint32_t pressed = 0, prev_pressed = 0, socinfo = 0, hid_raw9 = 0xFFFF;
     uint32_t cdc_st = 99, cdc_r26 = 0, rtx = 0, rty = 0, rcx = 0, rcy = 0;
     touch_t tch = { 0, 0, 0, 0, 0 };
     int32_t cpx = 0, cpy = 0;
     uint32_t mcu_bad = 0, batt = 0, mflags = 0;
     mcu_state_t ms = { 0, 0, 0, 0 };
-    int mcu_valid = 0;
+    int mcu_valid = 0, selected = 0;
     uint32_t n_power = 0, n_home = 0, n_long = 0, lid_events = 0;
     const char *last_ev = "NONE";
     uint32_t led_idx = 0; int led_set = 0, led_rc = 0;
@@ -158,11 +276,9 @@ void arm11_main(void)
     uint32_t mk_x = 0, mk_y = 0; int mk_on = 0;
 
     if (link) {
-        rc = call(PXI_SVC_MCU, MCU_CMD_INIT, 0, &rep, 3000);
-        mcu_bus = (rc == PXI_OK) ? (int)rep.args[0] : 0;
-        rc = call(PXI_SVC_HID, HID_CMD_CODEC_INIT, 0, &rep, 1000);
-        codec_ok = (rc == PXI_OK && rep.args[0] == 1);
-        dirty = 1;
+        mcu_probe_all();
+        codec_select();
+        selected = 1; last_sel = arm11_ms;
     }
 
     for (;;) {
@@ -176,49 +292,48 @@ void arm11_main(void)
                 dirty = 1;
             }
         } else {
+            /* retry path selection every 3 s until both MCU and codec have a working path */
+            if (selected && (mcu_cpu == CPU_NONE || cdc_cpu == CPU_NONE) && (uint32_t)(now - last_sel) >= 3000) {
+                last_sel = now;
+                if (mcu_cpu == CPU_NONE) mcu_probe_all();
+                if (cdc_cpu == CPU_NONE) codec_select();
+                last_diag = 0xFFFFFFFFu;
+            }
             if ((uint32_t)(now - last_hid) >= 16) {
                 last_hid = now;
                 rc = call(PXI_SVC_HID, HID_CMD_BUTTONS, 0, &rep, 50);
                 calls++;
-                if (rc == PXI_OK) { pressed = rep.args[0]; socinfo = rep.args[1]; } else errs++;
-                if (codec_ok == 1) {
-                    rc = call(PXI_SVC_HID, HID_CMD_CODEC_READ, 0, &rep, 50);
+                uint32_t raw11 = HID_PAD;                      /* ARM11 can read it too: shown for diagnosis */
+                if (rc == PXI_OK) { pressed = rep.args[0]; socinfo = rep.args[1]; hid_raw9 = rep.args[2]; } else errs++;
+                pressed |= hid_pressed((uint16_t)raw11);
+                if (cdc_cpu != CPU_NONE) {
                     calls++;
-                    if (rc == PXI_OK) {
-                        cdc_st = rep.args[0] & 0xFFu; cdc_r26 = (rep.args[0] >> 8) & 0xFFu;
+                    if (codec_poll(&cdc_st, &cdc_r26, &rtx, &rty, &rcx, &rcy) == PXI_OK) {
                         if (cdc_st == 0) {
-                            rtx = rep.args[1] & 0xFFFFu; rty = rep.args[1] >> 16;
-                            rcx = rep.args[2] & 0xFFFFu; rcy = rep.args[2] >> 16;
                             touch_from_raw((uint16_t)rtx, (uint16_t)rty, &tch);
                             cpad_from_raw((uint16_t)rcx, (uint16_t)rcy, &cpx, &cpy);
                         }
                     } else errs++;
                 }
-                /* button edges -> LED (A next colour, B previous, X off) */
                 uint32_t edge = pressed & ~prev_pressed;
                 prev_pressed = pressed;
-                if (edge && mcu_bus > 0 && (edge & (KEY_A | KEY_B | KEY_X))) {
+                if (edge && mcu_cpu != CPU_NONE && (edge & (KEY_A | KEY_B | KEY_X))) {
                     if (edge & KEY_A) led_idx = (led_idx + 1) % LED_COLOR_COUNT;
                     else if (edge & KEY_B) led_idx = (led_idx + LED_COLOR_COUNT - 1) % LED_COLOR_COUNT;
                     else led_idx = 0;
                     uint8_t r, g, b;
                     led_color(led_idx, &r, &g, &b);
-                    rc = call(PXI_SVC_MCU, MCU_CMD_LED, (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16), &rep, 200);
                     calls++;
-                    led_rc = (rc == PXI_OK && rep.args[0] == 1);
+                    led_rc = mcu_led((uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16));
                     led_set = 1;
-                    if (rc != PXI_OK) errs++;
                 }
                 dirty = 1;
             }
-            if (mcu_bus > 0 && (uint32_t)(now - last_mcu) >= 200) {
+            if (mcu_cpu != CPU_NONE && (uint32_t)(now - last_mcu) >= 200) {
                 last_mcu = now;
-                rc = call(PXI_SVC_MCU, MCU_CMD_STATUS, 0, &rep, 100);
+                uint32_t ev;
                 calls++;
-                if (rc == PXI_OK) {
-                    mcu_bad = rep.args[0];
-                    batt = rep.args[1] & 0xFFu; mflags = (rep.args[1] >> 8) & 0xFFu;
-                    uint32_t ev = (rep.args[1] >> 16) & 0xFFu;
+                if (mcu_status(&mcu_bad, &batt, &mflags, &ev) == PXI_OK) {
                     if (!(mcu_bad & 3u)) { mcu_decode_flags((uint8_t)batt, (uint8_t)mflags, &ms); mcu_valid = 1; }
                     if (!(mcu_bad & 4u)) {
                         if (ev & MCU_EV_POWER_PRESS) { n_power++; last_ev = "POWER BUTTON"; }
@@ -241,39 +356,32 @@ void arm11_main(void)
                 cat(b, sizeof b, " ERR "); fmt_u32(t, errs); cat(b, sizeof b, t);
                 line(40, "PXI: ", b, errs ? 0xFFC040 : 0x40FF40);
             }
-            /* buttons */
             t[0] = 0; uint32_t n = 0;
             for (uint32_t k = 0; k < 12 && n < 30; k++) { t[n++] = (pressed & (1u << k)) ? key_glyph[k] : '.'; t[n++] = ' '; }
             t[n] = 0;
             line(62, "BTN ", t, pressed ? 0xFFFF40 : 0xA0A0A0);
             (void)key_names;
-            /* circle pad */
-            if (codec_ok != 1)             line(82, "CPAD: ", codec_ok == 0 ? "INIT FAILED" : "...", 0xFF8080);
+            if (cdc_cpu == CPU_NONE)       line(82, "CPAD: ", "NO CODEC PATH (SEE BOTTOM)", 0xFF8080);
             else if (cdc_st != 0) {
                 t[0] = 0; cat(t, sizeof t, codec_name(cdc_st)); cat(t, sizeof t, " R26 "); fmt_hex32(b, cdc_r26); cat(t, sizeof t, b + 6);
                 line(82, "CPAD: ", t, 0xFF8080);
-            }
-            else {
+            } else {
                 t[0] = 0; cat(t, sizeof t, "X"); fmt_s32(b, cpx); cat(t, sizeof t, b);
                 cat(t, sizeof t, " Y"); fmt_s32(b, cpy); cat(t, sizeof t, b);
                 line(82, "CPAD: ", t, 0xFFFFFF);
             }
-            /* touch */
-            if (codec_ok != 1 || cdc_st != 0)  line(102, "TOUCH: ", "NO DATA", 0xFF8080);
+            if (cdc_cpu == CPU_NONE || cdc_st != 0)  line(102, "TOUCH: ", "NO DATA", 0xFF8080);
             else if (tch.down) {
                 t[0] = 0; cat(t, sizeof t, "X "); fmt_u32(b, tch.x); cat(t, sizeof t, b);
                 cat(t, sizeof t, " Y "); fmt_u32(b, tch.y); cat(t, sizeof t, b);
                 line(102, "TOUCH: ", t, 0x40FF40);
             } else line(102, "TOUCH: ", "NONE", 0xA0A0A0);
-            /* raw codec words, for verifying the (unverified) decode on hardware */
             t[0] = 0; fmt_hex32(b, rtx); cat(t, sizeof t, b + 4);
             cat(t, sizeof t, " "); fmt_hex32(b, rty); cat(t, sizeof t, b + 4);
             cat(t, sizeof t, " "); fmt_hex32(b, rcx); cat(t, sizeof t, b + 4);
             cat(t, sizeof t, " "); fmt_hex32(b, rcy); cat(t, sizeof t, b + 4);
             line(122, "RAW ", t, 0x808080);
-            /* lid / battery */
-            if (mcu_bus < 0) line(142, "LID: ", "...", 0xA0A0A0);
-            else if (mcu_bus == 0) line(142, "MCU: ", "NOT FOUND", 0xFF4040);
+            if (mcu_cpu == CPU_NONE) line(142, "MCU: ", "NO PLAUSIBLE PATH (SEE BOTTOM)", 0xFF4040);
             else if (!mcu_valid) line(142, "MCU: ", "READ FAILED", 0xFF4040);
             else {
                 line(142, "LID: ", ms.shell_open ? "OPEN" : "CLOSED", 0xFFFFFF);
@@ -282,25 +390,63 @@ void arm11_main(void)
                 cat(t, sizeof t, ms.adapter ? "  AC" : "");
                 line(162, "BATT: ", t, 0xFFFFFF);
             }
-            t[0] = 0; fmt_hex32(b, mflags); cat(t, sizeof t, "FLAGS "); cat(t, sizeof t, b + 6);
+            t[0] = 0; cat(t, sizeof t, "FLAGS "); hex2(b, mflags); cat(t, sizeof t, b);
             cat(t, sizeof t, " EV "); fmt_u32(b, n_power); cat(t, sizeof t, b);
             cat(t, sizeof t, "/"); fmt_u32(b, n_home); cat(t, sizeof t, b);
             cat(t, sizeof t, "/"); fmt_u32(b, lid_events); cat(t, sizeof t, b);
             line(182, "MCU ", t, 0x808080);
             line(202, "LAST EVENT: ", last_ev, 0xC0C0FF);
-            if (mcu_bus <= 0) line(222, "LED: ", "UNAVAILABLE", 0xFF8080);
+            if (mcu_cpu == CPU_NONE) line(222, "LED: ", "UNAVAILABLE", 0xFF8080);
             else if (!led_set) line(222, "LED: ", "A NEXT  B PREV  X OFF", 0xA0A0A0);
             else {
                 t[0] = 0; cat(t, sizeof t, led_color_name(led_idx)); cat(t, sizeof t, led_rc ? "" : "  WRITE FAILED");
                 line(222, "LED: ", t, led_rc ? 0x40FF40 : 0xFF4040);
             }
+            if (soc_is_new3ds((uint16_t)socinfo)) text_draw(&top, 300, 6, 2, 0xFFC040, "NEW 3DS");
+
+            /* bottom screen: diagnostics (scale 1), refreshed at ~5 Hz */
             if (have_bot) {
                 if (mk_on) marker(&bot, mk_x, mk_y, BOT_BG);
                 mk_on = 0;
-                if (codec_ok == 1 && cdc_st == 0 && tch.down) { mk_x = tch.x; mk_y = tch.y; marker(&bot, mk_x, mk_y, 0x40FF40); mk_on = 1; }
+                if ((uint32_t)(now - last_diag) >= 200) {
+                    last_diag = now;
+                    dline(8, "DIAG (photograph this screen)", 0xFFFFFF);
+                    for (int i = 0; i < 4; i++) {
+                        t[0] = 0;
+                        cat(t, sizeof t, mp[i].cpu == CPU_A9 ? "I2C A9 B" : "I2C A11 B"); cat(t, sizeof t, mp[i].bus == 2 ? "2" : "1");
+                        if (mp[i].rc != PXI_OK) cat(t, sizeof t, " PXI ERR");
+                        else {
+                            cat(t, sizeof t, " ok"); hex2(b, mp[i].d.ok); cat(t, sizeof t, b);
+                            cat(t, sizeof t, " v"); hex2(b, mp[i].d.ver); cat(t, sizeof t, b);
+                            cat(t, sizeof t, " p"); hex2(b, mp[i].d.pct); cat(t, sizeof t, b);
+                            cat(t, sizeof t, " f"); hex2(b, mp[i].d.flags); cat(t, sizeof t, b);
+                            cat(t, sizeof t, " c"); hex2(b, mp[i].d.cnt); cat(t, sizeof t, b);
+                        }
+                        dline(24 + 12 * (uint32_t)i, t, 0xC0FFC0);
+                    }
+                    t[0] = 0; cat(t, sizeof t, "MCU USES: ");
+                    cat(t, sizeof t, mcu_cpu == CPU_A9 ? "A9 B" : mcu_cpu == CPU_A11 ? "A11 B" : "NONE");
+                    if (mcu_cpu) cat(t, sizeof t, mcu_busno == 2 ? "2" : "1");
+                    dline(76, t, 0xFFFF80);
+                    for (int i = 0; i < 2; i++) {
+                        t[0] = 0; cat(t, sizeof t, i == 0 ? "CODEC A11 " : "CODEC A9  ");
+                        cat(t, sizeof t, "st"); hex2(b, cdc_diag[i]); cat(t, sizeof t, b);
+                        cat(t, sizeof t, " r26 "); hex2(b, cdc_diag[i] >> 8); cat(t, sizeof t, b);
+                        cat(t, sizeof t, " init "); hex2(b, cdc_diag[i] >> 16); cat(t, sizeof t, b);
+                        dline(92 + 12 * (uint32_t)i, t, 0xC0FFC0);
+                    }
+                    t[0] = 0; cat(t, sizeof t, "CODEC USES: ");
+                    cat(t, sizeof t, cdc_cpu == CPU_A9 ? "A9" : cdc_cpu == CPU_A11 ? "A11" : "NONE");
+                    dline(116, t, 0xFFFF80);
+                    t[0] = 0; cat(t, sizeof t, "HID_PAD A9 "); fmt_hex32(b, hid_raw9); cat(t, sizeof t, b + 4);
+                    cat(t, sizeof t, "  A11 "); fmt_hex32(b, HID_PAD); cat(t, sizeof t, b + 4);
+                    cat(t, sizeof t, "  SOC "); hex2(b, socinfo); cat(t, sizeof t, b);
+                    dline(132, t, 0xC0FFC0);
+                    t[0] = 0; cat(t, sizeof t, "LAST PXI RC "); fmt_s32(b, rc); cat(t, sizeof t, b);
+                    dline(148, t, 0xA0A0A0);
+                }
+                if (cdc_cpu != CPU_NONE && cdc_st == 0 && tch.down) { mk_x = tch.x; mk_y = tch.y; marker(&bot, mk_x, mk_y, 0x40FF40); mk_on = 1; }
             }
-            /* New 3DS: ZL/ZR/C-Stick not implemented (stub), only reported */
-            if (soc_is_new3ds((uint16_t)socinfo)) text_draw(&top, 300, 6, 2, 0xFFC040, "NEW 3DS");
         }
 
         if (now != 0) __asm__ volatile("wfi");

@@ -33,6 +33,8 @@ M2 on a real Old 3DS, with the lid open:
    - Red `ARM11 EXCEPTION` screen: photograph it. A frozen screen with `PXI` stuck: tell me the last thing you pressed.
 4. **Power off:** hold the power button (about 4+ seconds). Tessera never writes MCU power registers, so the MCU must power the console off by itself. This is the thing I am least able to verify: please try it once early (right after boot) and tell me if the console did NOT shut off; in that case remove the battery/hold longer and report it. The SD card is not written and the NAND is untouched.
 
+The **bottom screen** shows a DIAG block (I2C probe of each CPU/bus, codec status per CPU, raw HID_PAD, SOC info). Please photograph both screens. See `docs/input.md` "Path selection".
+
 The M1 checks (`docs/pxi.md`) still apply to the link itself.
 
 ## Layout and design notes

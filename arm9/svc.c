@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "hw/hid.h"
 #include "hw/mcu.h"
+#include "hw/i2c.h"
 #include "pxi.h"
 #include "svc.h"
 
@@ -11,9 +12,10 @@ static void hid_svc(const pxi_msg_t *q, pxi_msg_t *r)
 {
     switch (q->cmd) {
     case HID_CMD_BUTTONS:
-        r->len = 8;
+        r->len = 12;
         r->args[0] = hid_pressed(HID_PAD);
         r->args[1] = CFG11_SOCINFO;
+        r->args[2] = HID_PAD;                  /* raw, for diagnostics */
         break;
     case HID_CMD_CODEC_INIT:
         r->len = 4;
@@ -37,30 +39,36 @@ static void hid_svc(const pxi_msg_t *q, pxi_msg_t *r)
     }
 }
 
+static uint32_t bus_base(uint32_t n) { return n == 2 ? I2C_BUS2_BASE : I2C_BUS1_BASE; }
+
 static void mcu_svc(const pxi_msg_t *q, pxi_msg_t *r)
 {
     switch (q->cmd) {
-    case MCU_CMD_INIT:
-        r->len = 4;
-        mcu_init();
-        r->args[0] = mcu_bus();
+    case MCU_CMD_PROBE: {                /* args[0] = bus 1/2 */
+        mcu_diag_t d;
+        mcu_probe(bus_base(q->args[0]), &d);
+        r->len = 8;
+        r->args[0] = d.ok | ((uint32_t)d.ver << 8) | ((uint32_t)d.pct << 16) | ((uint32_t)d.flags << 24);
+        r->args[1] = d.cnt;
         break;
-    case MCU_CMD_STATUS: {
+    }
+    case MCU_CMD_STATUS: {               /* args[0] = bus 1/2 */
+        uint32_t base = bus_base(q->args[0]);
         uint8_t pct = 0, fl = 0, ev = 0;
         uint32_t bad = 0;
-        if (!mcu_read(MCU_REG_BATTERY_PCT, &pct)) bad |= 1;
-        if (!mcu_read(MCU_REG_FLAGS, &fl))        bad |= 2;
-        if (!mcu_read(MCU_REG_EVENTS, &ev))       bad |= 4;
+        if (!mcu_read(base, MCU_REG_BATTERY_PCT, &pct)) bad |= 1;
+        if (!mcu_read(base, MCU_REG_FLAGS, &fl))        bad |= 2;
+        if (!mcu_read(base, MCU_REG_EVENTS, &ev))       bad |= 4;
         r->len = 8;
         r->args[0] = bad;
         r->args[1] = (uint32_t)pct | ((uint32_t)fl << 8) | ((uint32_t)ev << 16);
         break;
     }
-    case MCU_CMD_LED: {
+    case MCU_CMD_LED: {                  /* args[0] = rgb, args[1] = bus 1/2 */
         uint8_t p[MCU_LED_BYTES];
         led_pattern_solid((uint8_t)q->args[0], (uint8_t)(q->args[0] >> 8), (uint8_t)(q->args[0] >> 16), p);
         r->len = 4;
-        r->args[0] = (uint32_t)mcu_write_led(p);
+        r->args[0] = (uint32_t)mcu_write_led(bus_base(q->args[1]), p);
         break;
     }
     default: fail(r);

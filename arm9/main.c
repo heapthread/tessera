@@ -5,6 +5,7 @@
 #include "sys.h"
 
 void arm9_irq_init(void);
+void arm9_svc_handle(const pxi_msg_t *q, pxi_msg_t *r);
 void arm9_timer_init(void);
 
 static void handle(const pxi_msg_t *q, pxi_msg_t *r)
@@ -16,9 +17,7 @@ static void handle(const pxi_msg_t *q, pxi_msg_t *r)
         r->args[2] = ARM9_TIMER_VAL(0);        /* raw hardware timer value (proves the timer runs even without IRQs) */
         r->args[3] = PXI_PONG_MAGIC;
     } else {
-        r->cmd = PXI_CMD_ERROR;
-        r->len = 4;
-        r->args[0] = (uint32_t)PXI_ERR_PROTO;
+        arm9_svc_handle(q, r);
     }
 }
 

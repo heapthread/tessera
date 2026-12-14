@@ -14,6 +14,17 @@ _Static_assert(sizeof(pxi_msg_t) == 28, "pxi_msg_t layout");
 
 #define PXI_SVC_SYS      0u
 #define PXI_CMD_PING     0u
+/* HID service (ARM9 reads HID_PAD, SOCINFO and the SPI TSC). Replies: args[0] = status (0 ok) unless noted. */
+#define PXI_SVC_HID      1u
+#define HID_CMD_BUTTONS    0u  /* reply: args[0] pressed mask (active high, bits 0..11), args[1] SOCINFO */
+#define HID_CMD_CODEC_INIT 1u  /* reply: args[0] 1 = ok, 0 = failed */
+#define HID_CMD_CODEC_READ 2u  /* reply: args[0] = codec status | r26<<8; args[1] = touchX0 | touchY0<<16 (raw words);
+                                  args[2] = mean cpadX | mean cpadY<<16 (12 bit); args[3] = 0 */
+/* MCU service (ARM9 I2C; reads + notification LED write only). */
+#define PXI_SVC_MCU      2u
+#define MCU_CMD_INIT       0u  /* reply: args[0] = bus number found (1/2) or 0 */
+#define MCU_CMD_STATUS     1u  /* reply: args[0] = failed-read mask (bit0 0x0B, bit1 0x0F, bit2 0x10); args[1] = pct | flags<<8 | events<<16 */
+#define MCU_CMD_LED        2u  /* request args[0] = r | g<<8 | b<<16; reply: args[0] 1 = ok */
 #define PXI_CMD_REPLY    0x8000u    /* reply cmd = request cmd | PXI_CMD_REPLY */
 #define PXI_CMD_ERROR    0xFFFFu    /* args[0] = PXI_ERR_*, e.g. unknown service */
 #define PXI_PONG_MAGIC   0x504F4E47u /* 'PONG' in args[3] of a ping reply */

@@ -15,10 +15,10 @@ ARM11_ADDR := 0x1FF80000
 
 all: $(B)/tessera.firm
 
-ARM9_SRC  := boot/arm9_start.S boot/arm9_vectors.S arm9/main.c arm9/irq.c arm9/timer.c \
-             drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c
+ARM9_SRC  := boot/arm9_start.S boot/arm9_vectors.S arm9/main.c arm9/irq.c arm9/timer.c arm9/i2c.c arm9/spi.c arm9/svc.c \
+             drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c
 ARM11_SRC := boot/arm11_start.S boot/arm11_vectors.S arm11/main.c arm11/mmu.c arm11/gic.c arm11/timer.c \
-             drivers/fb.c drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c ui/text.c
+             drivers/fb.c drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c ui/text.c
 
 $(B)/arm9.elf: $(ARM9_SRC) arm9/arm9.ld
 	$(CC) $(A9) -DTESSERA_ARM9 -Ishared -T arm9/arm9.ld -Wl,--gc-sections -o $@ $(ARM9_SRC)
@@ -39,8 +39,9 @@ check: $(B)/tessera.firm
 	python3 tools/check_firm.py $<
 	cc -std=c17 -Wall -Wextra -Iinclude -o $(B)/fb_test tests/fb_test.c drivers/fb.c && $(B)/fb_test
 	cc -std=c11 -O2 -Wall -Wextra -pthread -Iinclude -Ishared -o $(B)/ring_test tests/ring_test.c shared/ring.c && $(B)/ring_test
+	cc -std=c17 -O2 -Wall -Wextra -Ishared -o $(B)/parse_test tests/parse_test.c shared/parse.c && $(B)/parse_test
 
 clean:
-	rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/ring_test
+	rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/ring_test $(B)/parse_test
 
 .PHONY: all check clean

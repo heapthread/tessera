@@ -272,6 +272,7 @@ void arm11_main(void)
     uint32_t n_power = 0, n_home = 0, n_long = 0, lid_events = 0;
     const char *last_ev = "NONE";
     uint32_t led_idx = 0; int led_set = 0, led_rc = 0;
+    uint32_t rmin[4] = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF }, rmax[4] = { 0, 0, 0, 0 };   /* min/max raw: touchX touchY cpadX cpadY */
     int dirty = 1;
     uint32_t mk_x = 0, mk_y = 0; int mk_on = 0;
 
@@ -310,6 +311,12 @@ void arm11_main(void)
                     calls++;
                     if (codec_poll(&cdc_st, &cdc_r26, &rtx, &rty, &rcx, &rcy) == PXI_OK) {
                         if (cdc_st == 0) {
+                            uint32_t rv[4] = { rtx & 0xFFFu, rty & 0xFFFu, rcx, rcy };
+                            for (int k = 0; k < 4; k++) {
+                                if (k < 2 && !(((rtx | rty) & 0xF000u) == 0 && rtx && rty)) continue;   /* ignore no-touch samples */
+                                if (rv[k] < rmin[k]) rmin[k] = rv[k];
+                                if (rv[k] > rmax[k]) rmax[k] = rv[k];
+                            }
                             touch_from_raw((uint16_t)rtx, (uint16_t)rty, &tch);
                             cpad_from_raw((uint16_t)rcx, (uint16_t)rcy, &cpx, &cpy);
                         }
@@ -444,6 +451,13 @@ void arm11_main(void)
                     dline(132, t, 0xC0FFC0);
                     t[0] = 0; cat(t, sizeof t, "LAST PXI RC "); fmt_s32(b, rc); cat(t, sizeof t, b);
                     dline(148, t, 0xA0A0A0);
+                    static const char *const nm[4] = { "TOUCH X ", "TOUCH Y ", "CPAD X ", "CPAD Y " };
+                    for (int k = 0; k < 4; k++) {
+                        t[0] = 0; cat(t, sizeof t, "RANGE "); cat(t, sizeof t, nm[k]);
+                        if (rmin[k] > rmax[k]) cat(t, sizeof t, "-");
+                        else { fmt_hex32(b, rmin[k]); cat(t, sizeof t, b + 5); cat(t, sizeof t, " .. "); fmt_hex32(b, rmax[k]); cat(t, sizeof t, b + 5); }
+                        dline(164 + 12 * (uint32_t)k, t, 0xFFC080);
+                    }
                 }
                 if (cdc_cpu != CPU_NONE && cdc_st == 0 && tch.down) { mk_x = tch.x; mk_y = tch.y; marker(&bot, mk_x, mk_y, 0x40FF40); mk_on = 1; }
             }

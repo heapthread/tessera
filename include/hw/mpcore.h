@@ -8,7 +8,11 @@
 #define TESSERA_HW_MPCORE_H
 #include <stdint.h>
 
+#ifdef TESSERA_QEMU
+#define MPCORE_BASE 0x10100000u   /* realview-eb-mpcore: periphbase */
+#else
 #define MPCORE_BASE 0x17E00000u
+#endif
 #define MP_REG(off) (*(volatile uint32_t *)(MPCORE_BASE + (off)))
 
 /* GIC CPU interface */
@@ -40,6 +44,10 @@
 #define PTIMER_AUTORELOAD (1u << 1)
 #define PTIMER_IRQ_EN    (1u << 2)
 /* PERIPHCLK = ARM11 core clock / 2 = ~134.056 MHz on Old 3DS (268.111 MHz core). UNVERIFIED: only the tick rate depends on it. */
+#ifdef TESSERA_QEMU
+#define PTIMER_TICKS_PER_MS 1000u
+#else
 #define PTIMER_TICKS_PER_MS 134056u
+#endif
 
 #endif

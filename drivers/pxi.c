@@ -67,7 +67,12 @@ int pxi11_start(uint32_t timeout_ms)
     }
 }
 
-int pxi11_call(uint16_t svc, uint16_t cmd, const uint32_t args[4], pxi_msg_t *reply, uint32_t timeout_ms)
+/* Kernel hooks (kernel/pxi_hooks.c): serialise callers and let other threads run while waiting. Defaults suit the single-threaded M1-M3 code. */
+__attribute__((weak)) void pxi_lock(void) { }
+__attribute__((weak)) void pxi_unlock(void) { }
+__attribute__((weak)) void pxi_wait(void) { __asm__ volatile("wfi"); }
+
+static int pxi11_call_locked(uint16_t svc, uint16_t cmd, const uint32_t args[4], pxi_msg_t *reply, uint32_t timeout_ms)
 {
     static uint32_t next_tag;
     pxi_shared_t *s = SHARED;
@@ -92,8 +97,16 @@ int pxi11_call(uint16_t svc, uint16_t cmd, const uint32_t args[4], pxi_msg_t *re
         if (rc == PXI_ERR_CORRUPT) return rc;
         if ((pxi_sync_get() & 0xF0u) == PXI_ST_FAULT_BASE) return PXI_ERR_REMOTE;
         if ((uint32_t)(sys_ms() - t0) >= timeout_ms || ++spins > max) return PXI_ERR_TIMEOUT;
-        if (spins > 64) __asm__ volatile("wfi");   /* long waits (SD): sleep until the PXI or timer IRQ instead of hammering AXIWRAM, which the ARM9 is writing */
+        if (spins > 64) pxi_wait();   /* long waits (SD): sleep until the PXI or timer IRQ instead of hammering AXIWRAM, which the ARM9 is writing */
     }
+}
+
+int pxi11_call(uint16_t svc, uint16_t cmd, const uint32_t args[4], pxi_msg_t *reply, uint32_t timeout_ms)
+{
+    pxi_lock();
+    int rc = pxi11_call_locked(svc, cmd, args, reply, timeout_ms);
+    pxi_unlock();
+    return rc;
 }
 
 #elif defined(TESSERA_ARM9)

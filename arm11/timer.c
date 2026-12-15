@@ -1,5 +1,6 @@
 #include "hw/mpcore.h"
 #include "sys.h"
+#include "../kernel/sched.h"
 
 volatile uint32_t arm11_ms;
 volatile uint32_t arm11_sec;
@@ -19,5 +20,6 @@ void arm11_timer_irq(void)
 {
     PTIMER_ISR = 1;
     arm11_ms++;
+    sched_tick();
     if (++sub == 1000) { sub = 0; arm11_sec++; }
 }

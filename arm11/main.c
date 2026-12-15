@@ -13,7 +13,6 @@
 #include "../ui/text.h"
 #include "sdui.h"
 
-void mmu_init(void);
 void gic_init(void);
 void arm11_timer_init(void);
 void arm11_timer_irq(void);
@@ -22,30 +21,31 @@ extern volatile uint32_t arm11_ms, arm11_sec;
 static fb_t top, bot;
 static int have_top;
 
-void arm11_irq(void)
-{
-    for (;;) {
-        uint32_t raw = GICC_IAR, id = raw & 0x3FFu;
-        if (id >= 0x3FEu) break;                 /* 0x3FF = spurious */
-        if (id == IRQ11_TIMER) arm11_timer_irq();
-        else if (id == IRQ11_PXI_NE) pxi_irq();
-        GICC_EOIR = raw;
-    }
-}
+#include "../kernel/vm.h"
+#include "../kernel/palloc.h"
+#include "../kernel/sched.h"
+#include "../kernel/ktest.h"
+#include "plat.h"
+#include "kmon.h"
 
-void arm11_fault(uint32_t type, uint32_t lr)
+volatile int pxi_link_up;
+
+/* Kernel panic: red top screen with what we know, PXI sync byte tells the ARM9 side. Never returns. */
+void kpanic(const char *why, uint32_t a, uint32_t b, uint32_t c, const char *thread)
 {
-    pxi_sync_set((uint8_t)(PXI_ST_FAULT_BASE | (type & 0xF)));
+    pxi_sync_set((uint8_t)(PXI_ST_FAULT_BASE | 0xFu));
     if (have_top) {
-        char b[12];
+        char s[12];
         fb_rect(&top, 0, 0, top.width, top.height, 0xA00000);
-        text_draw(&top, 8, 8, 3, 0xFFFFFF, "ARM11 EXCEPTION");
-        text_draw(&top, 8, 48, 2, 0xFFFFFF, "TYPE:");
-        text_draw(&top, 80, 48, 2, 0xFFFFFF, fmt_u32(b, type));
-        text_draw(&top, 8, 72, 2, 0xFFFFFF, "LR:");
-        text_draw(&top, 56, 72, 2, 0xFFFFFF, fmt_hex32(b, lr));
+        text_draw(&top, 8, 8, 2, 0xFFFFFF, "TESSERA KERNEL PANIC");
+        text_draw(&top, 8, 36, 2, 0xFFFFFF, why);
+        text_draw(&top, 8, 64, 2, 0xFFFFFF, "THREAD:"); text_draw(&top, 120, 64, 2, 0xFFFFFF, thread);
+        text_draw(&top, 8, 90, 2, 0xFFFFFF, "PC:");     text_draw(&top, 56, 90, 2, 0xFFFFFF, fmt_hex32(s, a));
+        text_draw(&top, 8, 116, 2, 0xFFFFFF, "ADDR:");  text_draw(&top, 80, 116, 2, 0xFFFFFF, fmt_hex32(s, b));
+        text_draw(&top, 8, 142, 2, 0xFFFFFF, "STATUS:"); text_draw(&top, 120, 142, 2, 0xFFFFFF, fmt_hex32(s, c));
+        text_draw(&top, 8, 180, 1, 0xFFC0C0, "PHOTOGRAPH THIS SCREEN. HOLD POWER TO TURN OFF.");
     }
-    for (;;) { }
+    for (;;) __asm__ volatile("wfi");
 }
 
 #define BG 0x101030
@@ -236,25 +236,10 @@ static void dline(uint32_t y, const char *s, uint32_t color)
 }
 static void hex2(char *d, uint32_t v) { char h[9]; fmt_hex32(h, v); d[0] = h[6]; d[1] = h[7]; d[2] = 0; }
 
-void arm11_main(void)
+static void app_main(void *arg)
 {
-    if (fb_init(&top, (volatile uint32_t *)PDC0_BASE, SCREEN_TOP_W, SCREEN_H) == 0) {
-        have_top = 1;
-        fb_rect(&top, 0, 0, top.width, top.height, BG);
-    }
-    int have_bot = (fb_init(&bot, (volatile uint32_t *)PDC1_BASE, SCREEN_BOT_W, SCREEN_H) == 0);
-    if (have_bot) {
-        fb_rect(&bot, 0, 0, bot.width, bot.height, BOT_BG);
-        fb_rect(&bot, 0, 0, bot.width, 2, 0xFFFFFF); fb_rect(&bot, 0, bot.height - 2, bot.width, 2, 0xFFFFFF);
-        fb_rect(&bot, 0, 0, 2, bot.height, 0xFFFFFF); fb_rect(&bot, bot.width - 2, 0, 2, bot.height, 0xFFFFFF);
-    }
-
-    mmu_init();
-    gic_init();
-    arm11_timer_init();
-    pxi_hw_init();
-    __asm__ volatile("cpsie i");
-
+    (void)arg;
+    int have_bot = bot.base != 0;
     if (have_top) text_draw(&top, 8, 6, 3, 0xFFFFFF, "TESSERA M2");
     line(40, "PXI: ", "WAITING FOR ARM9", 0xFFFF00);
     int rc = pxi11_start(1500);
@@ -282,7 +267,11 @@ void arm11_main(void)
         uint32_t k0 = hid_pressed(HID_PAD);
         rc = call(PXI_SVC_HID, HID_CMD_BUTTONS, 0, &rep, 200);
         if (rc == PXI_OK) k0 |= rep.args[0];
-        if (!(k0 & KEY_SELECT) && have_top && have_bot) sdui_run(&top, &bot);
+        pxi_link_up = 1;
+        if (!(k0 & KEY_SELECT) && have_top && have_bot) {
+            kmon_run(&top, &bot);                    /* M4: kernel monitor + self-test results; START continues to the SD browser */
+            sdui_run(&top, &bot);
+        }
         fb_rect(&top, 0, 0, top.width, top.height, BG);
         text_draw(&top, 8, 6, 3, 0xFFFFFF, "TESSERA M2");
         mcu_probe_all();
@@ -473,4 +462,53 @@ void arm11_main(void)
 
         if (now != 0) __asm__ volatile("wfi");
     }
+}
+
+/* ---- boot: framebuffers, MMU, interrupts, scheduler, then the old main flow as a thread ---- */
+void arm11_main(void)
+{
+    if (fb_init(&top, (volatile uint32_t *)PDC0_BASE, SCREEN_TOP_W, SCREEN_H) == 0) {
+        have_top = 1;
+        fb_rect(&top, 0, 0, top.width, top.height, BG);
+    }
+    int have_bot = (fb_init(&bot, (volatile uint32_t *)PDC1_BASE, SCREEN_BOT_W, SCREEN_H) == 0);
+    if (have_bot) {
+        fb_rect(&bot, 0, 0, bot.width, bot.height, BOT_BG);
+        fb_rect(&bot, 0, 0, bot.width, 2, 0xFFFFFF); fb_rect(&bot, 0, bot.height - 2, bot.width, 2, 0xFFFFFF);
+        fb_rect(&bot, 0, 0, 2, bot.height, 0xFFFFFF); fb_rect(&bot, bot.width - 2, 0, 2, bot.height, 0xFFFFFF);
+    }
+
+    /* Hold B while booting: D-cache stays off (safe mode). Default: D-cache on, pool memory cached. */
+    int dcache = !(hid_pressed(HID_PAD) & KEY_B);
+
+    /* FCRAM pool sanity check before the MMU hides the hardware: write/read a pattern with caches off */
+    {
+        volatile uint32_t *m = (volatile uint32_t *)PLAT_POOL_BASE;
+        int ok = 1;
+        for (uint32_t i = 0; i < 1024; i++) m[i] = 0xA5A50000u ^ (i * 0x9E37u);
+        for (uint32_t i = 0; i < 1024; i++) if (m[i] != (0xA5A50000u ^ (i * 0x9E37u))) ok = 0;
+        if (!ok) kpanic("FCRAM POOL NOT USABLE", PLAT_POOL_BASE, 0, 0, "BOOT");
+    }
+
+    /* framebuffers may live outside the standard regions: map the sections they are in (strongly ordered, as before) */
+    if (have_top) { vm_map_section((uint32_t)(uintptr_t)top.base); vm_map_section((uint32_t)(uintptr_t)top.base + top.stride * top.width - 1u); }
+    if (have_bot) { vm_map_section((uint32_t)(uintptr_t)bot.base); vm_map_section((uint32_t)(uintptr_t)bot.base + bot.stride * bot.width - 1u); }
+
+    static const vm_plat_t plat = {
+        .sec = { { 0x10000000u, 128 }, { 0x18000000u, 6 }, { 0x20000000u, 128 } },   /* IO, VRAM, FCRAM (Old 3DS size) */
+        .so_base = PLAT_SO_BASE, .so_end = PLAT_SO_END,
+        .pool_base = PLAT_POOL_BASE, .pool_pages = PLAT_POOL_PAGES,
+    };
+    vm_init(&plat, dcache);
+    gic_init();
+    arm11_timer_init();
+    pxi_hw_init();
+    pa_init(PLAT_POOL_BASE, PLAT_POOL_PAGES);
+    sched_init();
+    kthread_create("app", app_main, 0, PRIO_NORMAL, 8, 1);        /* 32 KiB stack */
+    kthread_create("ktest", ktest_thread, 0, 5, 4, 1);
+    sched_start();
+    __asm__ volatile("cpsie i");
+    thread_yield();
+    sched_idle_loop();
 }

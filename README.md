@@ -2,7 +2,7 @@
 
 A from-scratch bare-metal OS for the Nintendo 3DS (Old 3DS first). Boots as an SD-card `.firm` through Luma3DS or fastboot3DS. It never writes NAND.
 
-Status: **Milestone 2**: input and MCU (buttons, circle pad, touch, lid, battery, notification LED). M0 and M1 are verified on hardware; **M2 is untested on hardware**.
+Status: **Milestone 4 (MMU + preemptive scheduler) built, untested on hardware**; see `docs/kernel.md` and the M4 test steps below. Previously: **Milestone 2**: input and MCU (buttons, circle pad, touch, lid, battery, notification LED). M0 and M1 are verified on hardware; **M2 is untested on hardware**.
 
 ## Build
 
@@ -48,3 +48,12 @@ Azahar is an HLE emulator and does not boot raw `.firm` images (there is no boot
 ## Layout
 
 `boot/` entry stubs and vectors · `arm9/` `arm11/` per-CPU code and linker scripts · `drivers/` framebuffer, PXI, cache ops · `include/hw/` register and memory definitions · `tools/` FIRM packager and checker · `docs/` register and memory-map notes (with sources) · `shared/` ring buffer and input parsing, `ui/` text, `kernel/` reserved.
+
+## M4 hardware test (kernel)
+
+Build: `make`, copy `build/tessera.firm` to `/luma/payloads/`, boot holding Start as before.
+- Default screen is the kernel monitor. **Top:** self-test list; each line PASS (green), FAIL (red), SKIP; last line says `ALL SELF-TESTS PASSED` when done (takes about 5 s). **Bottom:** uptime, context switches, user faults killed, free pool pages, PXI counters, thread table.
+- Photograph both screens after the top line turns green or red. A red `TESSERA KERNEL PANIC` screen: photograph it (message, thread, pc, address, status).
+- Press START for the M3 SD browser (it now runs as a thread; check it still lists files). Hold SELECT at boot to skip the monitor (old M2 screen).
+- Hold **B** at boot for safe mode (D-cache off). If the default boot fails and safe mode works, the D-cache is the culprit.
+- Kernel self-test without hardware: `make qemu-test`.

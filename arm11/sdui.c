@@ -27,6 +27,8 @@ static struct {
 } st;
 
 static fat_t fs;
+static uint8_t s0[512] __attribute__((aligned(4)));   /* sector 0 as read, kept for the mount-failure dump */
+static int s0_ok;
 static fat_ent_t ents[MAXE];
 static uint32_t nents, total_ents;
 static char path[200];
@@ -203,6 +205,23 @@ static void diag_regs(void)
 
 }
 
+static void show_s0_dump(void)
+{
+    char t[72];
+    if (!s0_ok) { tline(90, 1, "SECTOR 0 COULD NOT BE READ", 0xFF6060); return; }
+    t[0] = 0; cat(t, sizeof t, "SECTOR 0: OEM '");
+    for (uint32_t i = 3; i < 11; i++) { char c[2] = { (char)s0[i], 0 }; if (c[0] < 0x20 || c[0] > 0x7E) c[0] = '.'; cat(t, sizeof t, c); }
+    cat(t, sizeof t, "'  SIG "); cath(t, sizeof t, ((uint32_t)s0[510] << 8) | s0[511], 4);
+    tline(84, 1, t, 0xFFFF80);
+    static const uint16_t offs[9] = { 0, 16, 32, 48, 432, 448, 464, 480, 496 };
+    for (uint32_t l = 0; l < 9; l++) {
+        t[0] = 0; cath(t, sizeof t, offs[l], 4); cat(t, sizeof t, ":");
+        for (uint32_t k = 0; k < 16; k++) { cat(t, sizeof t, " "); cath(t, sizeof t, s0[offs[l] + k], 2); }
+        tline(100 + 11 * l, 1, t, l < 4 ? 0x909090 : (l >= 5 ? 0xC0FFC0 : 0x909090));
+    }
+    tline(204, 1, "PARTITION TABLE = BYTES 1BE-1FD (4 x 16); TYPE = 5TH BYTE OF EACH", 0x808080);
+}
+
 static int do_init(void)
 {
     pxi_msg_t rep;
@@ -217,6 +236,7 @@ static int do_init(void)
     st.sectors_total = rep.args[1]; st.flags = rep.args[2] & 0xFFFFu; st.rca = rep.args[2] >> 16; st.name4 = rep.args[3];
     if (st.init_rc != 0) return -1;
     st.init_ok = 1;
+    s0_ok = (sd_rd(0, 0, 1, s0) == 0);
     st.mount_rc = fat_mount(&fs, sd_rd, 0);
     st.mounted = (st.mount_rc == FAT_OK);
     return st.mounted ? 0 : -2;
@@ -386,6 +406,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
                 if (rc == -1) { cat(t, sizeof t, "SD INIT FAILED (SEE BOTTOM)"); }
                 else cat(t, sizeof t, "MOUNT FAILED (SEE BOTTOM)");
                 tline(40, 2, t, 0xFF6060);
+                if (rc == -2) show_s0_dump();
                 tline(64, 1, "A: RETRY   Y: SECTOR 0 DUMP (BOTTOM SCREEN)", 0xA0A0A0);
             }
             draw_diag(); diag_regs();

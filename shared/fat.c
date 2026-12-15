@@ -67,11 +67,15 @@ int fat_mount(fat_t *fs, fat_rd_t rd, void *ctx)
     int is_bpb = (b[0] == 0xEB || b[0] == 0xE9) && le16(b + 11) == 512 && b[13] != 0 && b[16] != 0;
     if (!is_bpb) {
         int found = 0;
+        for (int i = 0; i < 4; i++) {                         /* not an MBR (e.g. NTFS or other boot code): boot flags must be 00/80 */
+            uint32_t f = b[446 + 16 * i];
+            if (f != 0x00 && f != 0x80) return FAT_E_NOPART;
+        }
         for (int i = 0; i < 4; i++) {
             const uint8_t *pe = b + 446 + 16 * i;
             uint32_t t = pe[4];
             if (!fs->ptype && t) fs->ptype = (uint8_t)t;
-            if ((t == 0x0B || t == 0x0C) && le32(pe + 12)) { vbr = le32(pe + 8); fs->ptype = (uint8_t)t; found = 1; break; }
+            if ((t == 0x0B || t == 0x0C) && le32(pe + 12) && le32(pe + 8) + le32(pe + 12) > le32(pe + 8)) { vbr = le32(pe + 8); fs->ptype = (uint8_t)t; found = 1; break; }
         }
         if (!found) {                                         /* no FAT32 entry: look for an exFAT volume (type 0x07) */
             uint8_t mbr[64];

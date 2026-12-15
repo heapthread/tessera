@@ -8,7 +8,7 @@ B := build
 COMMON := -std=c17 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
           -nostdlib -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -Iinclude
 A9  := -mcpu=arm946e-s -marm $(COMMON)
-A11 := -mcpu=mpcore -marm -mfloat-abi=soft $(COMMON)
+A11 := -mcpu=mpcore -marm -mfloat-abi=soft -mno-unaligned-access $(COMMON)
 
 ARM9_ADDR  := 0x08000000
 ARM11_ADDR := 0x1FF80000

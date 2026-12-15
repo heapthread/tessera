@@ -36,3 +36,7 @@ Host test: `tests/mkimg_exfat.sh` builds an image with the real mkfs.exfat and e
 ## Browser controls
 Up/Down (hold repeats), L/R page, A open directory / view file, B parent directory (or back from file view), START re-init the card. Hold **SELECT at boot** to get the M2 input/MCU diagnostic screen instead.
 File view: size, hex dump of the first 32 bytes, CRC32 of the first 8 MB, time and KB/s. Compare the CRC32 with the same file on a PC.
+
+## Bug found on hardware (2026-12-15): ARM11 unaligned loads
+The ARM11 runs with SCTLR.U = 0 (set up in `arm11/mmu.c`, v5-style alignment), so an unaligned `ldr` rotates the word instead of loading across the boundary. GCC for `-mcpu=mpcore` (ARMv6K) merges the byte loads in `le32()` into one unaligned `ldr` when it can, so the MBR start LBA at offset 454 (2 mod 4) read as 0xFFFF8000 instead of 0x00008000 (the two bytes before it, FF FF, were rotated in). That one bad address made the mount read fail and looked like an SD data-path fault for several builds. Fix: the ARM11 is built with `-mno-unaligned-access`. Lesson: any ARM11 failure involving odd-aligned multi-byte fields should be checked against this first.
+The SD controller findings that remain true: 16-bit FIFO at HCLK/8 passes the stress test; the 32-bit FIFO modes returned inconsistent data in the test. Reads are currently double-read and compared (verified reads); this halves throughput and can be reverted once the 32-bit mode is understood.

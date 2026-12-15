@@ -24,7 +24,10 @@ int main(void)
     raw[10] = 0x04; raw[11] = 0x00;                  /* ty0 = 0x400 */
     cdc_decode(raw, &a);
     touch_t t; cdc_touch(&a, &t);
-    CHECK(t.down && t.x == 160 && t.y == 60);
+    CHECK(t.down && t.x == 172 && t.y == 52);   /* (0x800-0xEA)*6229>>16, (0x400-0x104)*4490>>16 */
+    raw[0] = 0x0F; raw[1] = 0x11; raw[10] = 0x0E; raw[11] = 0xB3; cdc_decode(raw, &a); cdc_touch(&a, &t); CHECK(t.x == 319 && t.y == 239);
+    raw[0] = 0x00; raw[1] = 0x10; raw[10] = 0x01; raw[11] = 0x00; cdc_decode(raw, &a); cdc_touch(&a, &t); CHECK(t.x == 0 && t.y == 0);
+    raw[0] = 0x08; raw[1] = 0x00; raw[10] = 0x04; raw[11] = 0x00; cdc_decode(raw, &a);
     raw[0] = 0x18; cdc_decode(raw, &a); cdc_touch(&a, &t); CHECK(!t.down);
     memset(raw, 0, sizeof raw); cdc_decode(raw, &a); cdc_touch(&a, &t); CHECK(!t.down);
 
@@ -32,7 +35,7 @@ int main(void)
                                        raw[2*(18+i)] = 0x06; raw[2*(18+i)+1] = 0x00; } /* cx = 0x600 */
     cdc_decode(raw, &a);
     int32_t cx, cy; uint16_t rx, ry; cdc_cpad(&a, &cx, &cy, &rx, &ry);
-    CHECK(rx == 0x600 && ry == 0xA00 && cx == 0x200 && cy == 0x200);
+    CHECK(rx == 0x600 && ry == 0xA00 && cx == 0x7F9 - 0x600 && cy == 0xA00 - 0x82E);
 
     mcu_state_t s; mcu_decode_flags(250, 0x1A, &s);
     CHECK(s.pct == 100 && s.charging && s.adapter && s.shell_open);

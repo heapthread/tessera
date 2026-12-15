@@ -19,7 +19,7 @@ M2 on a real Old 3DS, with the lid open:
 2. **Top screen** (dark blue) shows, updating live:
    - `PXI: OK CALLS n ERR 0` in green (errors should stay 0).
    - `BTN`: a glyph for each held button: `A B s(elect) S(tart) > < ^ v R L X Y`, dots when released. Press each one.
-   - `CPAD: X+n Y+n`: move the circle pad. Expect values near 0 at rest, growing as you tilt (the range is not known yet; X positive to the right and Y positive up only if my axis-sign guess is right).
+   - `CPAD: X+n Y+n`: move the circle pad. Expect values within a few units of 0 at rest and about +-1470 at the rim (measured on one console); X positive to the right and Y positive up only if my axis-sign guess is right.
    - `TOUCH: X n Y n` (green) while you press the bottom screen, `NONE` otherwise; the **bottom screen** draws a green square where it thinks you touch (grey background, white border).
    - `RAW`: four hex words (touch X, touch Y, circle pad X, circle pad Y). **Please photograph this line** with the pad centred, pad pushed to each corner, and while touching each screen corner: the decode of the codec words is the least certain part of M2.
    - `LID: OPEN` and `BATT: nn% CHARGING/NOT CHARGING AC`. Close the lid slowly (the console will not sleep, since Tessera does not use the sleep path) and reopen: `LAST EVENT` shows `LID CLOSED`/`LID OPENED`; the `MCU FLAGS xx` byte is the raw MCU register 0x0F. Plug and unplug the charger.

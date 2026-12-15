@@ -14,20 +14,33 @@ void cdc_decode(const uint8_t b[CDC_ADC_BYTES], cdc_adc_t *o)
     for (uint32_t i = 0; i < 26; i++) *dst[i] = (uint16_t)((b[2 * i] << 8) | b[2 * i + 1]);
 }
 
+/* Calibration measured on one real Old 3DS XL (user photo 2026-12-15, RANGE readout):
+ * touch raw X 0x0EA..0xF11, Y 0x104..0xEB3 over the screen corners (stylus, approximate);
+ * circle pad idle centre X 0x7F8..0x7FA, Y 0x82D..0x82F; full rim X 0x24F..0xDCC, Y 0x24D..0xDF9.
+ * Per-console HWCAL calibration (NAND) is not read. */
+#define TOUCH_X0 0x0EAu
+#define TOUCH_Y0 0x104u
+#define CPAD_CX  0x7F9
+#define CPAD_CY  0x82E
+
 void touch_from_raw(uint16_t rx, uint16_t ry, touch_t *t)
 {
     t->raw_x = rx; t->raw_y = ry;
     t->down = !((rx | ry) & 0xF000u) && rx && ry;
     uint32_t x = rx & 0xFFFu, y = ry & 0xFFFu;
-    t->x = (x * 320u) >> 12;      /* scaling as in fastboot3DS hid.c (commented-out code): *320/4096, *240/4096 */
-    t->y = (y * 240u) >> 12;
+    x = x > TOUCH_X0 ? x - TOUCH_X0 : 0;
+    y = y > TOUCH_Y0 ? y - TOUCH_Y0 : 0;
+    x = (x * 6229u) >> 16;        /* 320 / (0xF11-0xEA) ~= 6229/65536 */
+    y = (y * 4490u) >> 16;        /* 240 / (0xEB3-0x104) ~= 4490/65536 */
+    t->x = x > 319u ? 319u : x;
+    t->y = y > 239u ? 239u : y;
 }
 void cdc_touch(const cdc_adc_t *a, touch_t *t) { touch_from_raw(a->tx[0], a->ty[0], t); }
 
 void cpad_from_raw(uint16_t rx, uint16_t ry, int32_t *x, int32_t *y)
 {
-    *x = 0x800 - (int32_t)(rx & 0xFFFu);
-    *y = (int32_t)(ry & 0xFFFu) - 0x800;
+    *x = CPAD_CX - (int32_t)(rx & 0xFFFu);      /* X sign (negated) is still a guess: see docs/registers.md */
+    *y = (int32_t)(ry & 0xFFFu) - CPAD_CY;
 }
 void cdc_cpad(const cdc_adc_t *a, int32_t *x, int32_t *y, uint16_t *raw_x, uint16_t *raw_y)
 {

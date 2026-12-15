@@ -90,3 +90,8 @@ Sources fetched 2026-12-14 (WebFetch): 3dbrew "I2C Registers", "HID Registers", 
 **Unknown / guessed, shown raw on screen (the `RAW` line):** the bit layout inside each 16-bit ADC word. Tessera masks 12 bits, treats a non-zero top nibble in touch X/Y as "no touch" (guess), uses 0x800 as circle pad centre with X negated (fastboot3DS comment "X axis is inverted"), scales touch with *320>>12 and *240>>12 (fastboot3DS commented code). No calibration (HWCAL) is read. New 3DS ZL/ZR/C-Stick (IR/I2C device 17 on bus 3) are NOT implemented: the demo only shows "NEW 3DS" when SOCINFO says so.
 
 **Caveat (power button):** Tessera never writes MCU power registers. Forced power-off by holding the power button is done by the MCU itself (hardware behaviour assumed from normal console use with payloads like GodMode9); not verified for Tessera yet, see README.
+
+## M2 fix 2 (after second hardware photo)
+Photo 2: MCU works on I2C **bus 2** (device 3, 0x4A) from the ARM9 (battery 0x33 = 51 %, flags 0xE2, lid events seen); I2C bus 1 returns different (wrong-looking) values and is no longer chosen. Buttons work. SPI codec reads returned 0xFF on both CPUs.
+
+New register: **CFG11_SPI_CNT 0x101401C0 (u16)**, bit1 enables the new-style SPI register block at 0x10142800 (our bus). Source: 3dbrew CONFIG11 Registers; fastboot3DS `NSPI_init` writes 7. Tessera ORs in bit 1 only, in `codec_init`. SPI clock changed from 2 MHz to 4 MHz (fastboot3DS device table: device 3 = bus 1, cs 0, 4 MHz). Note: 3dbrew numbers the buses 0x10142000 = bus 0; GBATEK calls it bus 1; same hardware block. Unverified until the next photo.

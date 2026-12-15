@@ -10,6 +10,13 @@
 
 #define SPI_BUS1_BASE 0x10142000u
 
+/* CFG11_SPI_CNT (3dbrew CONFIG11 Registers, 2026-12-15): bit0 enables the new-style SPI regs at 0x10160800, bit1 at 0x10142800,
+ * bit2 at 0x10143800; when a bit is 0 the bus answers only through the old DS-style registers. fastboot3DS spi.c (raw, 2026-12-15)
+ * writes 7 ("switch all 3 buses to the new interface") before any SPI access. M2 hardware photo: without this, reads returned 0xFF.
+ * Tessera only ORs in bit 1 (its bus). Accessible from ARM11 (config11 block). */
+#define CFG11_SPI_CNT (*(volatile uint16_t *)0x101401C0u)
+#define CFG11_SPI_CNT_BUS1_NEW (1u << 1)
+
 #define SPI_REG(b, off) (*(volatile uint32_t *)((b) + (off)))
 #define SPI_FIFO_CNT(b)    SPI_REG(b, 0x800u)
 #define SPI_FIFO_DONE(b)   SPI_REG(b, 0x804u)
@@ -17,7 +24,7 @@
 #define SPI_FIFO_DATA(b)   SPI_REG(b, 0x80Cu)
 #define SPI_FIFO_STATUS(b) SPI_REG(b, 0x810u)
 
-#define SPI_CNT_BAUD_2MHZ  2u            /* bits 0-2: 0=512K 1=1M 2=2M 3=4M 4=8M. Slow on purpose. */
+#define SPI_CNT_BAUD_2MHZ  3u            /* name kept: value 3 = 4 MHz, the clock fastboot3DS uses for the codec (spiDevTable dev 3: bus 1, cs 0, 4 MHz) */
 #define SPI_CNT_DEV(n)     ((uint32_t)(n) << 6)
 #define SPI_CNT_WRITE      (1u << 13)
 #define SPI_CNT_START      (1u << 15)    /* also busy flag */

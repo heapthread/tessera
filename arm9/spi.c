@@ -87,6 +87,7 @@ int codec_init(void)
     };
     codec_ready = 0;
     cur_page = -1;
+    CFG11_SPI_CNT |= CFG11_SPI_CNT_BUS1_NEW;     /* enable the new-style registers of bus 1 (see hw/spi.h) */
     for (uint32_t i = 0; i < sizeof seq / sizeof seq[0]; i++)
         if (!tsc_write(TSC_PAGE_CTRL, seq[i][0], seq[i][1])) return 0;
     codec_ready = 1;

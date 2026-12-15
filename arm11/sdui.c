@@ -30,7 +30,8 @@ static fat_t fs;
 static fat_ent_t ents[MAXE];
 static uint32_t nents, total_ents;
 static char path[200];
-static uint32_t cl_stack[16], depth;
+static fat_ent_t dir_stack[16];
+static uint32_t depth;
 static int list_rc;
 
 /* ---- tiny helpers (no division on ARM11) ---- */
@@ -122,8 +123,8 @@ static void draw_diag(void)
     bline(66, t, 0xC0FFC0);
     t[0] = 0; cat(t, sizeof t, "MOUNT: ");
     if (!st.init_ok) cat(t, sizeof t, "NO CARD INIT");
-    else if (st.mount_rc == FAT_OK) { cat(t, sizeof t, "FAT32 OK  PTYPE "); cath(t, sizeof t, fs.ptype, 2); }
-    else { cat(t, sizeof t, "FAILED "); cat(t, sizeof t, st.mount_rc == FAT_E_NOSIG ? "NO 55AA" : st.mount_rc == FAT_E_NOPART ? "NO FAT32 PART" : st.mount_rc == FAT_E_NOTFAT32 ? "NOT FAT32" : st.mount_rc == FAT_E_IO ? "IO" : "BPB"); cat(t, sizeof t, " PT "); cath(t, sizeof t, fs.ptype, 2); }
+    else if (st.mount_rc == FAT_OK) { cat(t, sizeof t, fs.exfat ? "EXFAT OK  PTYPE " : "FAT32 OK  PTYPE "); cath(t, sizeof t, fs.ptype, 2); }
+    else { cat(t, sizeof t, "FAILED "); cat(t, sizeof t, st.mount_rc == FAT_E_NOSIG ? "NO 55AA" : st.mount_rc == FAT_E_NOPART ? "NO FAT32/EXFAT PART" : st.mount_rc == FAT_E_NOTFAT32 ? "NOT FAT32/EXFAT" : st.mount_rc == FAT_E_IO ? "IO" : "BPB"); cat(t, sizeof t, " PT "); cath(t, sizeof t, fs.ptype, 2); }
     bline(80, t, st.mounted ? 0x80FF80 : 0xFF6060);
     if (st.mounted) {
         t[0] = 0; cat(t, sizeof t, "PART LBA "); catu(t, sizeof t, fs.part_lba); cat(t, sizeof t, " SECT "); catu(t, sizeof t, fs.total_sectors);
@@ -178,7 +179,7 @@ static void load_dir(void)
 {
     fat_dir_t d; fat_ent_t e; int rc;
     nents = 0; total_ents = 0; list_rc = 0;
-    fat_opendir(&fs, &d, depth ? cl_stack[depth - 1] : 0);
+    fat_opendir(&fs, &d, depth ? &dir_stack[depth - 1] : 0);
     while ((rc = fat_readdir(&d, &e)) == 1) {
         if (e.name[0] == '.' && e.name[1] == 0) continue;
         if (depth == 0 && e.name[0] == '.' && e.name[1] == '.' && e.name[2] == 0) continue;
@@ -317,7 +318,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
     fb_rect(top, 0, 0, top->width, top->height, BG);
     text_draw(top, 8, 6, 3, 0xFFFFFF, "TESSERA M3");
     indicator(0);
-    text_draw(top, 8, 30, 1, 0x8080A0, "READ-ONLY SD + FAT32. NOTHING IS EVER WRITTEN.");
+    text_draw(top, 8, 30, 1, 0x8080A0, "READ-ONLY SD, FAT32 + EXFAT. NOTHING IS WRITTEN.");
     fb_rect(bot, 0, 0, bot->width, bot->height, BOT_BG);
 
     int mode = 0;               /* 0 error/idle, 1 browser, 2 file view */
@@ -335,7 +336,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
                 mode = 0;
                 char t[48]; t[0] = 0;
                 if (rc == -1) { cat(t, sizeof t, "SD INIT FAILED (SEE BOTTOM)"); }
-                else cat(t, sizeof t, "FAT32 MOUNT FAILED (SEE BOTTOM)");
+                else cat(t, sizeof t, "MOUNT FAILED (SEE BOTTOM)");
                 tline(40, 2, t, 0xFF6060);
                 tline(64, 1, "A: RETRY", 0xA0A0A0);
             }
@@ -367,7 +368,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
                 if (e->attr & FAT_ATTR_DIR) {
                     if (e->name[0] == '.' && e->name[1] == '.' && !e->name[2]) {
                         if (depth) { depth--; path_pop(); }
-                    } else if (depth < 16) { cl_stack[depth++] = e->cluster; path_push(e->name); }
+                    } else if (depth < 16) { dir_stack[depth++] = *e; path_push(e->name); }
                     load_dir(); sel = 0; first_row = 0; redraw = 1;
                 } else {
                     mode = 2;

@@ -28,8 +28,10 @@
 
 If init fails, the bottom screen shows the failing **stage** (1 no card, 2 CMD0, 3 CMD8, 4 ACMD41, 5 CMD2, 6 CMD3, 7 CMD9, 8 CMD7, 9 ACMD6, 10 CMD16), last STATUS word and error-detail register, and the live controller registers.
 
-## FAT32
-512-byte sectors only; MBR (partition type 0x0B/0x0C) or superfloppy; FAT12/16/exFAT are reported as "NOT FAT32" (a card larger than 32 GB is usually exFAT). Long file names are read (non-ASCII shown as `?`). The font has no lowercase, so names display upper-case.
+## FAT32 and exFAT
+512-byte sectors only; MBR (FAT32 type 0x0B/0x0C, exFAT type 0x07 verified by the "EXFAT   " boot signature) or superfloppy; FAT12/16/NTFS are reported as "NOT FAT32/EXFAT".
+exFAT (read-only, `shared/fat.c`): main boot sector fields, 32-bit FAT chains, the NoFatChain (contiguous file/dir) flag, directory entry sets (0x85 File, 0xC0 Stream Extension, 0xC1 File Name) with SetChecksum verification (damaged sets are skipped), ValidDataLength (bytes past it read as zero), multi-cluster directories. Not done: the upcase table is not loaded (name lookup folds ASCII case only; non-ASCII names show `?`), the allocation bitmap is ignored (not needed for reading; it will be needed for writes), no boot-region checksum/backup check.
+Host test: `tests/mkimg_exfat.sh` builds an image with the real mkfs.exfat and exfat-fuse (needs root, /dev/fuse, loop); `make check` skips it where unavailable. The test image has a 300-entry directory spanning several clusters, a fragmented 5 MB file (FAT chain) and a contiguous 3 MB file. Long file names are read (non-ASCII shown as `?`). The font has no lowercase, so names display upper-case.
 
 ## Browser controls
 Up/Down (hold repeats), L/R page, A open directory / view file, B parent directory (or back from file view), START re-init the card. Hold **SELECT at boot** to get the M2 input/MCU diagnostic screen instead.

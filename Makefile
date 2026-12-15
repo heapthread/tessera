@@ -41,8 +41,9 @@ check: $(B)/tessera.firm
 	cc -std=c11 -O2 -Wall -Wextra -pthread -Iinclude -Ishared -o $(B)/ring_test tests/ring_test.c shared/ring.c && $(B)/ring_test
 	cc -std=c17 -O2 -Wall -Wextra -Ishared -o $(B)/parse_test tests/parse_test.c shared/parse.c && $(B)/parse_test
 	sh tests/mkimg.sh $(B)/test.img && cc -std=c17 -O2 -Wall -Wextra -Ishared -o $(B)/fat_test tests/fat_test.c shared/fat.c && $(B)/fat_test $(B)/test.img
+	@sh tests/mkimg_exfat.sh $(B)/test_exfat.img; rc=$$?; if [ $$rc = 0 ]; then $(B)/fat_test $(B)/test_exfat.img exfat; elif [ $$rc = 77 ]; then echo 'exFAT host test SKIPPED (no fuse/loop here)'; else exit $$rc; fi
 
 clean:
-	rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/ring_test $(B)/parse_test $(B)/fat_test $(B)/test.img
+	rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/ring_test $(B)/parse_test $(B)/fat_test $(B)/test.img $(B)/test_exfat.img
 
 .PHONY: all check clean

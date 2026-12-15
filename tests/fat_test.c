@@ -22,11 +22,12 @@ static uint32_t crc32(const uint8_t *p, uint32_t n, uint32_t c)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2);
+    CHECK(argc >= 2);   /* optional 3rd argument = image is exFAT */
     img = fopen(argv[1], "rb"); CHECK(img);
     static fat_t fs;
     CHECK(fat_mount(&fs, rd, 0) == FAT_OK);
-    CHECK(fs.ptype == 0x0C);
+    CHECK(fs.exfat == (argc > 2));
+    CHECK(fs.ptype == (argc > 2 ? 0x07 : 0x0C));
 
     fat_dir_t d; fat_ent_t e; int n = 0, saw_long = 0, saw_dir = 0, saw_lower = 0;
     fat_opendir(&fs, &d, 0);
@@ -59,6 +60,23 @@ int main(int argc, char **argv)
         CHECK(r == (int32_t)exp); CHECK(!memcmp(part, all + offs[k], exp));
     }
     CHECK(fat_fread(&f, e.size, part, 10) == 0);
+    if (argc > 2) {                                       /* exFAT extras: multi-cluster directory, fragmented file, contiguous flag */
+        int cnt = 0;
+        CHECK(fat_lookup(&fs, "/many", &e) == FAT_OK);
+        fat_opendir(&fs, &d, &e);
+        while (fat_readdir(&d, &e) == 1) cnt++;
+        CHECK(cnt == 300);
+        CHECK(fat_lookup(&fs, "/many/file_299_with_a_fairly_long_name_to_use_many_directory_entries.txt", &e) == FAT_OK);
+        CHECK(fat_lookup(&fs, "/frag.bin", &e) == FAT_OK);
+        printf("frag.bin contig=%d, ", e.contig);
+        fat_open(&fs, &e, &f);
+        static uint8_t fr[5000011];
+        CHECK(e.size == 5000011);
+        CHECK(fat_fread(&f, 0, fr, e.size) == (int32_t)e.size);
+        for (uint32_t i = 0; i < e.size; i++) CHECK(fr[i] == (uint8_t)((i * 7u) ^ (i >> 8)));
+        CHECK(fat_lookup(&fs, "/big.bin", &e) == FAT_OK);
+        printf("big.bin contig=%d\n", e.contig);
+    }
     printf("crc %08x\nfat_test ok (%d root entries)\n", crc32(all, e.size, 0), n);
     return 0;
 }

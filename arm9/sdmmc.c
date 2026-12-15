@@ -15,7 +15,7 @@ typedef struct { uint32_t where, blk, lba, n, status, errd, clk_opt, d32dctl, cn
 
 static struct {
     uint8_t  resp_explicit, bus1, datamode, ready, combo;
-    uint32_t clk, last_end;
+    uint32_t clk, last_end, settle, vfy_mismatch;
     snap_t f_snap;
     uint32_t f_valid, f_rc, f_status, f_errd, f_d32dctl, f_idle;
     uint32_t ccs, v2, rca, sectors, wp_raw, cid[4];
@@ -169,6 +169,8 @@ static void snapshot(uint32_t where, uint32_t blk, uint32_t lba, uint32_t n)
     snap.cnt = SD16(SD_BLKCOUNT) | ((uint32_t)SD16(SD_D32BLKCNT) << 16);
 }
 
+#define SD_VERIFY_WORDS (32 * 128)
+
 static int read_once(uint32_t lba, uint32_t n, void *dst)
 {
     uint32_t *w = (uint32_t *)dst;
@@ -197,6 +199,7 @@ static int read_once(uint32_t lba, uint32_t n, void *dst)
     for (uint32_t b = 0; b < n; b++) {
         rc = wait_flag(SDST_RXRDY, 500, E_DATATMO);
         if (rc) { snapshot(2, b, lba, n); goto fail; }
+        if (g.settle) for (volatile uint32_t k = 0; k < 20000; k++) { }
         if (g.datamode < 2) {
             for (uint32_t i = 0; i < 128; i++) *w++ = SD32(SD_FIFO32);
         } else {
@@ -219,10 +222,28 @@ fail:
     return rc;
 }
 
-static struct { uint8_t step, rc, pass; uint32_t status, errd, d32dctl; } mlog[6];
+static struct { uint8_t step, rc, pass; uint32_t status, errd, d32dctl; uint8_t cap[3][16]; } mlog[6];   /* cap: sector 0 bytes 0-15, 446-461, 496-511 as read */
 static uint32_t final_pass;
 
 uint32_t sd_retries, sd_reinits;
+
+/* Every sector is read until two consecutive reads agree (guards against random corruption on the data path). */
+static int read_verified(uint32_t lba, uint32_t n, void *dst)
+{
+    static uint32_t chk[SD_VERIFY_WORDS];
+    int rc = read_once(lba, n, dst);
+    if (rc) return rc;
+    for (uint32_t attempt = 0; attempt < 4; attempt++) {
+        rc = read_once(lba, n, chk);
+        if (rc) return rc;
+        uint32_t *d = (uint32_t *)dst, bad = 0;
+        for (uint32_t i = 0; i < n * 128; i++) if (d[i] != chk[i]) { bad = 1; break; }
+        if (!bad) return 0;
+        g.vfy_mismatch++;
+        for (uint32_t i = 0; i < n * 128; i++) d[i] = chk[i];     /* keep the newest read as the candidate */
+    }
+    return -30;                                                  /* never got two equal reads */
+}
 
 static void clock_apply(void) { clock_set(g.clk); delay_ms(1); }
 
@@ -237,7 +258,7 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
             g.f_d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16); g.f_idle = idle > 0xFFFFu ? 0xFFFFu : idle;
         }
     }
-    int rc = read_once(lba, n, dst);
+    int rc = read_verified(lba, n, dst);
     if (rc && !g.f_valid) {                                     /* keep the very first failure for the on-screen diagnostics */
         g.f_snap = snap; g.f_valid = 1; g.f_rc = (uint32_t)rc & 0xFFu; g.f_status = g.last_status; g.f_errd = g.last_err;
         g.f_d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16); g.f_idle = idle > 0xFFFFu ? 0xFFFFu : idle;
@@ -245,11 +266,11 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
     if (rc) {                                                   /* 1st recovery: stop command + pause, retry */
         sd_retries++;
         delay_ms(5);
-        rc = read_once(lba, n, dst);
+        rc = read_verified(lba, n, dst);
     }
     if (rc) {                                                   /* 2nd recovery: reset controller, re-identify the card, retry */
         sd_reinits++;
-        if (init_card() == 0) { g.ready = 1; clock_apply(); rc = read_once(lba, n, dst); }
+        if (init_card() == 0) { g.ready = 1; clock_apply(); rc = read_verified(lba, n, dst); }
     }
     return rc;
 }
@@ -259,8 +280,28 @@ static int same(const uint32_t *x, const uint32_t *y, uint32_t n) { for (uint32_
 /* Candidate configurations, tried in this order: {data mode, clock code}. Data mode 1 = DATACTL 0x22 + 32-bit FIFO (value used by other
  * homebrew), 0 = DATACTL 0x02 + 32-bit FIFO, 2 = 16-bit FIFO. Clock 0x01 = HCLK/4, 0x02 = /8, 0x04 = /16. */
 #define NCOMBO 6
-static const uint8_t combo_mode[NCOMBO] = { 1, 0, 2, 1, 2, 2 };
-static const uint8_t combo_clk[NCOMBO]  = { 0x01, 0x01, 0x01, 0x02, 0x02, 0x04 };
+static const uint8_t combo_mode[NCOMBO]   = { 2, 2, 2, 1, 0, 1 };
+static const uint8_t combo_clk[NCOMBO]    = { 0x02, 0x02, 0x04, 0x02, 0x02, 0x01 };
+static const uint8_t combo_settle[NCOMBO] = { 0, 1, 1, 1, 1, 1 };   /* 1 = pause after the RX-ready flag so the FIFO is surely full before it is read */
+
+static uint32_t rd32le(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+/* Plausibility of sector 0: it must carry 55AA and be either a boot sector (jump byte; FAT32 or exFAT) or an MBR whose entries
+ * have a 00/80 boot flag and lie inside the card. A read path that returns subtly corrupted data fails this even when repeated reads agree. */
+static int sector0_sane(const uint8_t *b)
+{
+    if (b[510] != 0x55 || b[511] != 0xAA) return 0;
+    if (b[0] == 0xEB || b[0] == 0xE9) return 1;
+    for (uint32_t i = 0; i < 4; i++) {
+        const uint8_t *pe = b + 446 + 16 * i;
+        if (pe[0] != 0x00 && pe[0] != 0x80) return 0;
+        if (pe[4]) {
+            uint32_t start = rd32le(pe + 8), len = rd32le(pe + 12);
+            if (!len || len > g.sectors || start > g.sectors - len) return 0;
+        }
+    }
+    return 1;
+}
 
 /* Acceptance test: 16 rounds over LBAs spread across the card, each with idle gaps of different length. Every round reads sector L, sector
  * L+1 and the 4-sector run starting at L and requires the run to equal the two single reads. step = failing round + 1 (0 = passed). */
@@ -269,7 +310,7 @@ static int combo_test(uint32_t c, uint32_t pass)
     static uint32_t a[128], b[128], big[4 * 128];
     uint32_t lbas[7] = { 0, 2048, 2049, 4096, 100000, 5000000, g.sectors > 64 ? g.sectors - 16 : 0 };
     int step = 0, rc = 0;
-    g.f_valid = 0; g.combo = (uint8_t)c; g.datamode = combo_mode[c]; g.clk = combo_clk[c]; g.ready = 1; sd_retries = 0;
+    g.f_valid = 0; g.combo = (uint8_t)c; g.datamode = combo_mode[c]; g.clk = combo_clk[c]; g.settle = combo_settle[c]; g.ready = 1; sd_retries = 0;
     clock_apply();
     uint32_t li = 0;
     for (uint32_t it = 0; it < 16 && !step; it++) {
@@ -277,6 +318,11 @@ static int combo_test(uint32_t c, uint32_t pass)
         li = li == 6 ? 0 : li + 1;
         if (l + 8 > g.sectors) l = 0;
         if ((rc = read_once(l, 1, a)) || (rc = read_once(l + 1, 1, b)) || (rc = read_once(l, 4, big))) { step = (int)it + 1; break; }
+        if (it == 0) {
+            const uint8_t *by = (const uint8_t *)a;
+            for (uint32_t i = 0; i < 16; i++) { mlog[c].cap[0][i] = by[i]; mlog[c].cap[1][i] = by[446 + i]; mlog[c].cap[2][i] = by[496 + i]; }
+            if (!sector0_sane(by)) { step = 1; rc = -22; break; }
+        }
         if (!same(big, a, 128) || !same(big + 128, b, 128)) { step = (int)it + 1; rc = -20; break; }
         if ((rc = read_once(l, 1, b)) ) { step = (int)it + 1; break; }
         if (!same(b, a, 128)) { step = (int)it + 1; rc = -21; break; }
@@ -321,10 +367,17 @@ void sd_faillog(sd_faillog_t *o)
     o->valid = g.f_valid; o->rc = g.f_rc; o->status = g.f_valid ? g.f_snap.status : 0; o->errd = g.f_valid ? g.f_snap.errd : 0; o->d32dctl = g.f_valid ? g.f_snap.d32dctl : 0; o->idle = g.f_idle;
 }
 
+void sd_dump(uint32_t c, uint32_t part, uint32_t w[4])
+{
+    if (c >= NCOMBO) c = NCOMBO - 1;
+    if (part > 2) part = 2;
+    for (uint32_t i = 0; i < 4; i++) w[i] = rd32le(&mlog[c].cap[part][4 * i]);
+}
+
 void sd_modelog(uint32_t m, sd_modelog_t *o)
 {
     if (m >= NCOMBO) m = NCOMBO - 1;
-    o->mode = combo_mode[m]; o->clk = combo_clk[m];
+    o->mode = combo_mode[m]; o->clk = combo_clk[m]; o->settle = combo_settle[m];
     o->step = mlog[m].step; o->rc = mlog[m].rc; o->pass = mlog[m].pass;
     o->status = mlog[m].status; o->errd = mlog[m].errd; o->d32dctl = mlog[m].d32dctl;
 }
@@ -343,5 +396,5 @@ void sd_info(sd_info_t *i)
     i->last_status = g.last_status; i->last_err = g.last_err;
     i->clkctl = SD16(SD_CLKCTL); i->opt = SD16(SD_OPT); i->datactl = SD16(SD_DATACTL); i->d32irq = SD16(SD_D32IRQ);
     i->status_now = SD32(SD_STATUS);
-    i->retries = sd_retries; i->reinits = sd_reinits; i->combo = g.combo;
+    i->retries = sd_retries; i->reinits = sd_reinits; i->combo = g.combo; i->vfy = g.vfy_mismatch;
 }

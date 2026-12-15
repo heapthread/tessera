@@ -143,6 +143,24 @@ static void draw_diag(void)
     }
 }
 
+static int page;   /* bottom screen: 0 = diagnostics, 1 = sector-0 byte dumps per test combination (Y toggles) */
+
+static void draw_dump(void)
+{
+    char t[64];
+    fb_rect(bot, 0, 0, bot->width, bot->height, BOT_BG);
+    text_draw(bot, 2, 2, 1, 0xFFFFFF, "SECTOR 0 AS READ, PER TEST COMBO (Y = BACK)");
+    text_draw(bot, 2, 12, 1, 0x808080, "H = BYTES 0-15  E = 446-461  T = 496-511");
+    for (uint32_t c = 0; c < 6; c++)
+        for (uint32_t part = 0; part < 3; part++) {
+            pxi_msg_t r; uint32_t a[4] = { c, part, 0, 0 };
+            if (pxi11_call(PXI_SVC_SD, SD_CMD_DUMP, a, &r, 300) != PXI_OK) continue;
+            t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, c); cat(t, sizeof t, part == 0 ? "H" : part == 1 ? "E" : "T");
+            for (uint32_t w = 0; w < 4; w++) for (uint32_t k = 0; k < 4; k++) { cat(t, sizeof t, " "); cath(t, sizeof t, (r.args[w] >> (8 * k)) & 0xFFu, 2); }
+            text_draw(bot, 2, 26 + 11 * (c * 3 + part), 1, part == 1 ? 0xC0FFC0 : 0x909090, t);
+        }
+}
+
 static void diag_regs(void)
 {
     pxi_msg_t rep; char t[48];
@@ -154,8 +172,8 @@ static void diag_regs(void)
     for (uint32_t m = 0; m < 6; m++) {                         /* per (data mode, clock) acceptance test results from sd_init */
         pxi_msg_t mr; uint32_t ma[4] = { m, 0, 0, 0 };
         if (pxi11_call(PXI_SVC_SD, SD_CMD_MODELOG, ma, &mr, 300) != PXI_OK) continue;
-        uint32_t step = mr.args[0] & 0xFFu, md = (mr.args[0] >> 24) & 3u, ck = (mr.args[0] >> 26) & 31u;
-        t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, m); cat(t, sizeof t, " M"); catu(t, sizeof t, md); cat(t, sizeof t, ck == 1 ? " /4 " : ck == 2 ? " /8 " : " /16 ");
+        uint32_t step = mr.args[0] & 0xFFu, md = (mr.args[0] >> 24) & 3u, ck = (mr.args[0] >> 26) & 31u, se = mr.args[0] >> 31;
+        t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, m); cat(t, sizeof t, " M"); catu(t, sizeof t, md); cat(t, sizeof t, ck == 1 ? " /4" : ck == 2 ? " /8" : " /16"); cat(t, sizeof t, se ? "S " : "  ");
         if (step == 0xFF) cat(t, sizeof t, "NOT TRIED");
         else if (step == 0) cat(t, sizeof t, "PASSED");
         else { cat(t, sizeof t, "FAIL R"); catu(t, sizeof t, step); cat(t, sizeof t, " RC "); cath(t, sizeof t, (mr.args[0] >> 8) & 0xFFu, 2);
@@ -163,7 +181,7 @@ static void diag_regs(void)
         bline(164 + 10 * m, t, step == 0 ? 0x80FF80 : (step == 0xFF ? 0x808080 : 0xFFC040));
     }
     t[0] = 0; cat(t, sizeof t, "RETRY "); catu(t, sizeof t, rep.args[1] & 0xFFu); cat(t, sizeof t, " REINIT "); catu(t, sizeof t, (rep.args[1] >> 8) & 0xFFu);
-    cat(t, sizeof t, " USING C"); catu(t, sizeof t, (rep.args[1] >> 16) & 0xFFu);
+    cat(t, sizeof t, " USING C"); catu(t, sizeof t, (rep.args[1] >> 16) & 0xFFu); cat(t, sizeof t, " VFY "); catu(t, sizeof t, rep.args[1] >> 24);
     bline(224, t, 0xC0C0FF);
     {   pxi_msg_t fr; uint32_t fa[4] = { 0, 0, 0, 0 };
         if (pxi11_call(PXI_SVC_SD, SD_CMD_FAILLOG, fa, &fr, 300) == PXI_OK) {
@@ -246,7 +264,7 @@ static void draw_list(void)
         if (e->attr & FAT_ATTR_DIR) text_draw(top, 332, y, 2, col, "<DIR>");
         else text_draw(top, 332 + 0, y, 2, col, size_str(b, e->size));
     }
-    tline(224, 1, "A OPEN  B BACK  UP/DOWN L/R PAGE  START RESCAN", 0x808080);
+    tline(224, 1, "A OPEN B BACK L/R PAGE START RESCAN Y DUMP", 0x808080);
 }
 
 /* ---- file view: size, hex dump of the first bytes, CRC32 over the whole file with timing ---- */
@@ -368,7 +386,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
                 if (rc == -1) { cat(t, sizeof t, "SD INIT FAILED (SEE BOTTOM)"); }
                 else cat(t, sizeof t, "MOUNT FAILED (SEE BOTTOM)");
                 tline(40, 2, t, 0xFF6060);
-                tline(64, 1, "A: RETRY", 0xA0A0A0);
+                tline(64, 1, "A: RETRY   Y: SECTOR 0 DUMP (BOTTOM SCREEN)", 0xA0A0A0);
             }
             draw_diag(); diag_regs();
         }
@@ -381,6 +399,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
             else if (now - held_since > 350 && now - last_rep > 80) { edge |= k & (KEY_UP | KEY_DOWN); last_rep = now; }
         }
         prev = k;
+        if (edge & KEY_Y) { page ^= 1; if (page) draw_dump(); else { fb_rect(bot, 0, 0, bot->width, bot->height, BOT_BG); draw_diag(); diag_regs(); } }
         if (mode == 0) {
             if (edge & KEY_A) need = 1;
         } else if (mode == 1) {
@@ -409,7 +428,7 @@ void sdui_run(const fb_t *top_fb, const fb_t *bot_fb)
             if (mode == 1 && redraw) {
                 if (sel < first_row) first_row = sel;
                 if (sel >= first_row + ROWS) first_row = sel - ROWS + 1;
-                draw_list(); draw_diag();
+                draw_list(); if (!page) draw_diag();
             }
         } else if (mode == 2) {
             if (edge & (KEY_B | KEY_A)) { mode = 1; fb_rect(top, 8, 36, 384, 188, BG); draw_list(); }

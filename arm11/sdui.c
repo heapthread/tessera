@@ -151,6 +151,17 @@ static void diag_regs(void)
     t[0] = 0; cat(t, sizeof t, "CLK "); cath(t, sizeof t, rep.args[2], 4); cat(t, sizeof t, " OPT "); cath(t, sizeof t, rep.args[2] >> 16, 4);
     cat(t, sizeof t, " DCTL "); cath(t, sizeof t, rep.args[3], 4); cat(t, sizeof t, " D32 "); cath(t, sizeof t, rep.args[3] >> 16, 4);
     bline(166, t, 0x909090);
+    for (uint32_t m = 0; m < 3; m++) {                         /* per data-mode acceptance test results from sd_init */
+        pxi_msg_t mr; uint32_t ma[4] = { m, 0, 0, 0 };
+        if (pxi11_call(PXI_SVC_SD, SD_CMD_MODELOG, ma, &mr, 300) != PXI_OK) continue;
+        uint32_t step = mr.args[0] & 0xFFu;
+        t[0] = 0; cat(t, sizeof t, "M"); catu(t, sizeof t, m); cat(t, sizeof t, " P"); catu(t, sizeof t, (mr.args[0] >> 16) & 0xFFu);
+        if (step == 0xFF) cat(t, sizeof t, " NOT TRIED");
+        else if (step == 0) cat(t, sizeof t, " PASSED");
+        else { cat(t, sizeof t, " FAIL S"); catu(t, sizeof t, step); cat(t, sizeof t, " RC "); cath(t, sizeof t, (mr.args[0] >> 8) & 0xFFu, 2);
+               cat(t, sizeof t, " ST "); cath(t, sizeof t, mr.args[1], 8); cat(t, sizeof t, " D "); cath(t, sizeof t, mr.args[3], 8); }
+        bline(194 + 12 * m, t, step == 0 ? 0x80FF80 : 0xFFC040);
+    }
     t[0] = 0; cat(t, sizeof t, "STATUS NOW "); cath(t, sizeof t, rep.args[0], 8); cat(t, sizeof t, " ERRD "); cath(t, sizeof t, rep.args[1], 8);
     bline(180, t, 0x909090);
 }
@@ -161,7 +172,7 @@ static int do_init(void)
     uint32_t a[4] = { 0, 0, 0, 0 };
     tline(40, 2, "SD: INITIALISING CARD...", 0xFFFF00);
     indicator(1);
-    int rc = pxi11_call(PXI_SVC_SD, SD_CMD_INIT, a, &rep, 20000);
+    int rc = pxi11_call(PXI_SVC_SD, SD_CMD_INIT, a, &rep, 40000);
     indicator(0);
     st.init_ok = 0; st.mounted = 0; st.mount_rc = 0;
     if (rc != PXI_OK) { st.init_rc = (uint32_t)rc; st.stage = 0; return -1; }

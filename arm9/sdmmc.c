@@ -140,6 +140,7 @@ static int init_card(void)
     return 0;
 }
 
+/* flag = SDST_RXRDY: in the 32-bit FIFO modes the block-ready event may be reported only in SD_D32IRQ bit 8 (DSiBrew), so accept either. */
 static int wait_flag(uint32_t flag, uint32_t tmo, int err_code)
 {
     uint32_t t0 = now(), st;
@@ -147,16 +148,20 @@ static int wait_flag(uint32_t flag, uint32_t tmo, int err_code)
         st = SD32(SD_STATUS);
         if (st & (SDST_ERRMASK | SDST_ILLEGAL)) { record_err(st); return E_DATAERR; }
         if (st & flag) return 0;
+        if (flag == SDST_RXRDY && g.datamode < 2 && (SD16(SD_D32IRQ) & 0x100u)) return 0;
         if ((uint32_t)(now() - t0) > tmo) { record_err(st); return err_code; }
     }
 }
 
-int sd_read(uint32_t lba, uint32_t n, void *dst)
+static int read_once(uint32_t lba, uint32_t n, void *dst)
 {
     uint32_t *w = (uint32_t *)dst;
-    if (!g.ready) return -1;
-    if (!n || n > 0xFFFFu) return -1;
     SD16(SD_PORTSEL) = 0;
+    {   uint32_t t0 = now();                                   /* previous transfer must be completely finished */
+        while ((SD32(SD_STATUS) & SDST_BUSY) && (uint32_t)(now() - t0) < 200) { }
+    }
+    SD32(SD_STATUS) = ~(SDST_RESPEND | SDST_DATAEND | SDST_RXRDY | SDST_TXRQ | SDST_ERRMASK | SDST_ILLEGAL);
+    SD16(SD_D32IRQ) = 0x0400;                                   /* flush the 32-bit FIFO in every mode */
     SD16(SD_BLKLEN) = 512;
     SD16(SD_BLKCOUNT) = (uint16_t)n;
     if (g.datamode < 2) {
@@ -192,29 +197,75 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
     ring_hook_clean(dst, n << 9);
     return 0;
 fail:
-    if (n > 1) { uint32_t ks = g.last_status, ke = g.last_err; send(12, 0, SDR_R1B, 0); g.last_status = ks; g.last_err = ke; }
+    { uint32_t ks = g.last_status, ke = g.last_err; send(12, 0, SDR_R1B, 0); g.last_status = ks; g.last_err = ke; }
     return rc;
+}
+
+uint32_t sd_retries;
+
+int sd_read(uint32_t lba, uint32_t n, void *dst)
+{
+    if (!g.ready || !n || n > 0xFFFFu) return -1;
+    int rc = read_once(lba, n, dst);
+    if (rc) {                                                   /* one retry after a stop command and a short pause */
+        sd_retries++;
+        delay_ms(5);
+        rc = read_once(lba, n, dst);
+    }
+    return rc;
+}
+
+static struct { uint8_t step, rc, pass; uint32_t status, errd, d32dctl; } mlog[3];
+static uint32_t final_pass;
+
+static int same(const uint32_t *x, const uint32_t *y) { for (uint32_t i = 0; i < 128; i++) if (x[i] != y[i]) return 0; return 1; }
+
+/* Acceptance test for one data mode. step 0 = passed; else the failing step:
+ * 1 read LBA 0, 2 read LBA 2048 (where the first partition starts), 3 read 8 sectors from LBA 0 and compare, 4 read LBA 0 again and compare. */
+static int mode_test(uint32_t m, uint32_t pass)
+{
+    static uint32_t a[128], b[128], big[8 * 128];
+    int step = 0, rc = 0;
+    g.datamode = (uint8_t)m; g.ready = 1; sd_retries = 0;
+    if ((rc = read_once(0, 1, a))) step = 1;
+    else if (g.sectors > 4096 && (rc = read_once(2048, 1, b))) step = 2;
+    else if ((rc = read_once(0, 8, big))) step = 3;
+    else if (!same(big, a)) { step = 3; rc = -20; }
+    else if ((rc = read_once(0, 1, b))) step = 4;
+    else if (!same(b, a)) { step = 4; rc = -21; }
+    mlog[m].step = (uint8_t)step; mlog[m].rc = (uint8_t)rc; mlog[m].pass = (uint8_t)pass;
+    mlog[m].status = SD32(SD_STATUS); mlog[m].errd = g.last_err;
+    mlog[m].d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16);
+    return step;
 }
 
 int sd_init(void)
 {
-    static uint32_t probe[128];
     int rc = -1;
     g.stage = 0;
     for (uint32_t pass = 0; pass < 4; pass++) {         /* resp: auto first then explicit; bus: 4-bit first then 1-bit */
         g.resp_explicit = (uint8_t)(pass >> 1);
         g.bus1 = (uint8_t)(pass & 1);
+        final_pass = pass;
+        for (uint32_t m = 0; m < 3; m++) { mlog[m].step = 0xFF; mlog[m].pass = (uint8_t)pass; }
         rc = init_card();
         if (rc) continue;
         for (uint32_t m = 0; m < 3; m++) {
-            g.datamode = (uint8_t)m;
-            g.ready = 1;
-            if (sd_read(0, 1, probe) == 0) { g.stage = 0; return 0; }
+            if (mode_test(m, pass) == 0) { g.stage = 0; return 0; }
+            g.ready = 0;
+            if (init_card()) break;                       /* wedged controller: start from a clean card state for the next mode */
         }
         g.ready = 0;
         rc = -9;
     }
     return rc;
+}
+
+void sd_modelog(uint32_t m, sd_modelog_t *o)
+{
+    if (m > 2) m = 2;
+    o->step = mlog[m].step; o->rc = mlog[m].rc; o->pass = mlog[m].pass;
+    o->status = mlog[m].status; o->errd = mlog[m].errd; o->d32dctl = mlog[m].d32dctl;
 }
 
 void sd_info(sd_info_t *i)

@@ -12,7 +12,8 @@
 #include "sd.h"
 
 static struct {
-    uint8_t  resp_explicit, bus1, datamode, ready;
+    uint8_t  resp_explicit, bus1, datamode, ready, combo;
+    uint32_t clk;
     uint32_t ccs, v2, rca, sectors, wp_raw, cid[4];
     uint32_t last_status, last_err, resp[4];
     uint32_t stage;
@@ -201,43 +202,63 @@ fail:
     return rc;
 }
 
-uint32_t sd_retries;
+static struct { uint8_t step, rc, pass; uint32_t status, errd, d32dctl; } mlog[6];
+static uint32_t final_pass;
+
+uint32_t sd_retries, sd_reinits;
+
+static void clock_apply(void) { clock_set(g.clk); delay_ms(1); }
 
 int sd_read(uint32_t lba, uint32_t n, void *dst)
 {
     if (!g.ready || !n || n > 0xFFFFu) return -1;
     int rc = read_once(lba, n, dst);
-    if (rc) {                                                   /* one retry after a stop command and a short pause */
+    if (rc) {                                                   /* 1st recovery: stop command + pause, retry */
         sd_retries++;
         delay_ms(5);
         rc = read_once(lba, n, dst);
     }
+    if (rc) {                                                   /* 2nd recovery: reset controller, re-identify the card, retry */
+        sd_reinits++;
+        if (init_card() == 0) { clock_apply(); rc = read_once(lba, n, dst); }
+    }
     return rc;
 }
 
-static struct { uint8_t step, rc, pass; uint32_t status, errd, d32dctl; } mlog[3];
-static uint32_t final_pass;
+static int same(const uint32_t *x, const uint32_t *y, uint32_t n) { for (uint32_t i = 0; i < n; i++) if (x[i] != y[i]) return 0; return 1; }
 
-static int same(const uint32_t *x, const uint32_t *y) { for (uint32_t i = 0; i < 128; i++) if (x[i] != y[i]) return 0; return 1; }
+/* Candidate configurations, tried in this order: {data mode, clock code}. Data mode 1 = DATACTL 0x22 + 32-bit FIFO (value used by other
+ * homebrew), 0 = DATACTL 0x02 + 32-bit FIFO, 2 = 16-bit FIFO. Clock 0x01 = HCLK/4, 0x04 = HCLK/16. */
+#define NCOMBO 6
+static const uint8_t combo_mode[NCOMBO] = { 1, 0, 1, 0, 2, 2 };
+static const uint8_t combo_clk[NCOMBO]  = { 0x01, 0x01, 0x04, 0x04, 0x01, 0x04 };
 
-/* Acceptance test for one data mode. step 0 = passed; else the failing step:
- * 1 read LBA 0, 2 read LBA 2048 (where the first partition starts), 3 read 8 sectors from LBA 0 and compare, 4 read LBA 0 again and compare. */
-static int mode_test(uint32_t m, uint32_t pass)
+/* Acceptance test: 16 rounds over LBAs spread across the card, each with idle gaps of different length. Every round reads sector L, sector
+ * L+1 and the 4-sector run starting at L and requires the run to equal the two single reads. step = failing round + 1 (0 = passed). */
+static int combo_test(uint32_t c, uint32_t pass)
 {
-    static uint32_t a[128], b[128], big[8 * 128];
+    static uint32_t a[128], b[128], big[4 * 128];
+    uint32_t lbas[7] = { 0, 2048, 2049, 4096, 100000, 5000000, g.sectors > 64 ? g.sectors - 16 : 0 };
     int step = 0, rc = 0;
-    g.datamode = (uint8_t)m; g.ready = 1; sd_retries = 0;
-    if ((rc = read_once(0, 1, a))) step = 1;
-    else if (g.sectors > 4096 && (rc = read_once(2048, 1, b))) step = 2;
-    else if ((rc = read_once(0, 8, big))) step = 3;
-    else if (!same(big, a)) { step = 3; rc = -20; }
-    else if ((rc = read_once(0, 1, b))) step = 4;
-    else if (!same(b, a)) { step = 4; rc = -21; }
-    mlog[m].step = (uint8_t)step; mlog[m].rc = (uint8_t)rc; mlog[m].pass = (uint8_t)pass;
-    mlog[m].status = SD32(SD_STATUS); mlog[m].errd = g.last_err;
-    mlog[m].d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16);
+    g.combo = (uint8_t)c; g.datamode = combo_mode[c]; g.clk = combo_clk[c]; g.ready = 1; sd_retries = 0;
+    clock_apply();
+    uint32_t li = 0;
+    for (uint32_t it = 0; it < 16 && !step; it++) {
+        uint32_t l = lbas[li];
+        li = li == 6 ? 0 : li + 1;
+        if (l + 8 > g.sectors) l = 0;
+        if ((rc = read_once(l, 1, a)) || (rc = read_once(l + 1, 1, b)) || (rc = read_once(l, 4, big))) { step = (int)it + 1; break; }
+        if (!same(big, a, 128) || !same(big + 128, b, 128)) { step = (int)it + 1; rc = -20; break; }
+        if ((rc = read_once(l, 1, b)) ) { step = (int)it + 1; break; }
+        if (!same(b, a, 128)) { step = (int)it + 1; rc = -21; break; }
+        delay_ms((it & 3) == 0 ? 40 : (it & 7));
+    }
+    mlog[c].step = (uint8_t)step; mlog[c].rc = (uint8_t)rc; mlog[c].pass = (uint8_t)pass;
+    mlog[c].status = SD32(SD_STATUS); mlog[c].errd = g.last_err;
+    mlog[c].d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16);
     return step;
 }
+
 
 int sd_init(void)
 {
@@ -247,13 +268,13 @@ int sd_init(void)
         g.resp_explicit = (uint8_t)(pass >> 1);
         g.bus1 = (uint8_t)(pass & 1);
         final_pass = pass;
-        for (uint32_t m = 0; m < 3; m++) { mlog[m].step = 0xFF; mlog[m].pass = (uint8_t)pass; }
+        for (uint32_t m = 0; m < NCOMBO; m++) { mlog[m].step = 0xFF; mlog[m].pass = (uint8_t)pass; }
         rc = init_card();
         if (rc) continue;
-        for (uint32_t m = 0; m < 3; m++) {
-            if (mode_test(m, pass) == 0) { g.stage = 0; return 0; }
+        for (uint32_t m = 0; m < NCOMBO; m++) {
+            if (combo_test(m, pass) == 0) { g.stage = 0; return 0; }
             g.ready = 0;
-            if (init_card()) break;                       /* wedged controller: start from a clean card state for the next mode */
+            if (init_card()) break;                       /* wedged controller: start from a clean card state for the next combination */
         }
         g.ready = 0;
         rc = -9;
@@ -263,7 +284,8 @@ int sd_init(void)
 
 void sd_modelog(uint32_t m, sd_modelog_t *o)
 {
-    if (m > 2) m = 2;
+    if (m >= NCOMBO) m = NCOMBO - 1;
+    o->mode = combo_mode[m]; o->clk = combo_clk[m];
     o->step = mlog[m].step; o->rc = mlog[m].rc; o->pass = mlog[m].pass;
     o->status = mlog[m].status; o->errd = mlog[m].errd; o->d32dctl = mlog[m].d32dctl;
 }
@@ -280,4 +302,5 @@ void sd_info(sd_info_t *i)
     i->last_status = g.last_status; i->last_err = g.last_err;
     i->clkctl = SD16(SD_CLKCTL); i->opt = SD16(SD_OPT); i->datactl = SD16(SD_DATACTL); i->d32irq = SD16(SD_D32IRQ);
     i->status_now = SD32(SD_STATUS);
+    i->retries = sd_retries; i->reinits = sd_reinits; i->combo = g.combo;
 }

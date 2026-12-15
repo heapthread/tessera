@@ -104,14 +104,15 @@ static void sd_svc(const pxi_msg_t *q, pxi_msg_t *r)
     case SD_CMD_DIAG:
         sd_info(&i);
         r->len = 16;
-        r->args[0] = i.status_now; r->args[1] = i.last_err;
+        r->args[0] = i.status_now;
+        r->args[1] = (i.retries & 0xFFu) | ((i.reinits & 0xFFu) << 8) | ((i.combo & 0xFFu) << 16);
         r->args[2] = i.clkctl | (i.opt << 16); r->args[3] = i.datactl | (i.d32irq << 16);
         break;
     case SD_CMD_MODELOG: {
         sd_modelog_t m;
         sd_modelog(q->args[0], &m);
         r->len = 16;
-        r->args[0] = m.step | (m.rc << 8) | (m.pass << 16) | (sd_retries << 24);
+        r->args[0] = m.step | (m.rc << 8) | (m.pass << 16) | (m.mode << 24) | (m.clk << 26);   /* clk code is 1 or 4: fits 5 bits */
         r->args[1] = m.status; r->args[2] = m.errd; r->args[3] = m.d32dctl;
         break;
     }

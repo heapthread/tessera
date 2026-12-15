@@ -134,12 +134,12 @@ static void draw_diag(void)
         bline(108, t, 0xC0FFC0);
     }
     t[0] = 0; cat(t, sizeof t, "READS: CALLS "); catu(t, sizeof t, st.calls); cat(t, sizeof t, " SECT "); catu(t, sizeof t, st.sectors); cat(t, sizeof t, " ERR "); catu(t, sizeof t, st.errors);
-    bline(124, t, st.errors ? 0xFFC040 : 0xC0FFC0);
+    bline(122, t, st.errors ? 0xFFC040 : 0xC0FFC0);
     if (st.errors) {
         t[0] = 0; cat(t, sizeof t, "LAST ERR RC "); cath(t, sizeof t, st.last_rc, 8);
-        bline(138, t, 0xFFC040);
+        bline(136, t, 0xFFC040);
         t[0] = 0; cat(t, sizeof t, "ST "); cath(t, sizeof t, st.last_status, 8); cat(t, sizeof t, " DETAIL "); cath(t, sizeof t, st.last_err, 8);
-        bline(152, t, 0xFFC040);
+        bline(148, t, 0xFFC040);
     }
 }
 
@@ -147,23 +147,25 @@ static void diag_regs(void)
 {
     pxi_msg_t rep; char t[48];
     uint32_t a[4] = { 0, 0, 0, 0 };
-    if (pxi11_call(PXI_SVC_SD, SD_CMD_DIAG, a, &rep, 300) != PXI_OK) { bline(166, "REGS: PXI ERROR", 0xFF6060); return; }
+    if (pxi11_call(PXI_SVC_SD, SD_CMD_DIAG, a, &rep, 300) != PXI_OK) { bline(158, "REGS: PXI ERROR", 0xFF6060); return; }
     t[0] = 0; cat(t, sizeof t, "CLK "); cath(t, sizeof t, rep.args[2], 4); cat(t, sizeof t, " OPT "); cath(t, sizeof t, rep.args[2] >> 16, 4);
     cat(t, sizeof t, " DCTL "); cath(t, sizeof t, rep.args[3], 4); cat(t, sizeof t, " D32 "); cath(t, sizeof t, rep.args[3] >> 16, 4);
-    bline(166, t, 0x909090);
-    for (uint32_t m = 0; m < 3; m++) {                         /* per data-mode acceptance test results from sd_init */
+    bline(158, t, 0x909090);
+    for (uint32_t m = 0; m < 6; m++) {                         /* per (data mode, clock) acceptance test results from sd_init */
         pxi_msg_t mr; uint32_t ma[4] = { m, 0, 0, 0 };
         if (pxi11_call(PXI_SVC_SD, SD_CMD_MODELOG, ma, &mr, 300) != PXI_OK) continue;
-        uint32_t step = mr.args[0] & 0xFFu;
-        t[0] = 0; cat(t, sizeof t, "M"); catu(t, sizeof t, m); cat(t, sizeof t, " P"); catu(t, sizeof t, (mr.args[0] >> 16) & 0xFFu);
-        if (step == 0xFF) cat(t, sizeof t, " NOT TRIED");
-        else if (step == 0) cat(t, sizeof t, " PASSED");
-        else { cat(t, sizeof t, " FAIL S"); catu(t, sizeof t, step); cat(t, sizeof t, " RC "); cath(t, sizeof t, (mr.args[0] >> 8) & 0xFFu, 2);
-               cat(t, sizeof t, " ST "); cath(t, sizeof t, mr.args[1], 8); cat(t, sizeof t, " D "); cath(t, sizeof t, mr.args[3], 8); }
-        bline(194 + 12 * m, t, step == 0 ? 0x80FF80 : 0xFFC040);
+        uint32_t step = mr.args[0] & 0xFFu, md = (mr.args[0] >> 24) & 3u, ck = (mr.args[0] >> 26) & 31u;
+        t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, m); cat(t, sizeof t, " M"); catu(t, sizeof t, md); cat(t, sizeof t, ck == 1 ? " /4 " : " /16 ");
+        if (step == 0xFF) cat(t, sizeof t, "NOT TRIED");
+        else if (step == 0) cat(t, sizeof t, "PASSED");
+        else { cat(t, sizeof t, "FAIL R"); catu(t, sizeof t, step); cat(t, sizeof t, " RC "); cath(t, sizeof t, (mr.args[0] >> 8) & 0xFFu, 2);
+               cat(t, sizeof t, " D "); cath(t, sizeof t, mr.args[3], 8); }
+        bline(170 + 10 * m, t, step == 0 ? 0x80FF80 : (step == 0xFF ? 0x808080 : 0xFFC040));
     }
-    t[0] = 0; cat(t, sizeof t, "STATUS NOW "); cath(t, sizeof t, rep.args[0], 8); cat(t, sizeof t, " ERRD "); cath(t, sizeof t, rep.args[1], 8);
-    bline(180, t, 0x909090);
+    t[0] = 0; cat(t, sizeof t, "RETRY "); catu(t, sizeof t, rep.args[1] & 0xFFu); cat(t, sizeof t, " REINIT "); catu(t, sizeof t, (rep.args[1] >> 8) & 0xFFu);
+    cat(t, sizeof t, " USING C"); catu(t, sizeof t, (rep.args[1] >> 16) & 0xFFu);
+    bline(230, t, 0xC0C0FF);
+
 }
 
 static int do_init(void)

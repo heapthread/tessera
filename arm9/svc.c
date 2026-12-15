@@ -6,6 +6,7 @@
 #include "pxi.h"
 #include "svc.h"
 #include "sd.h"
+#include "ring.h"
 
 static void fail(pxi_msg_t *r) { r->cmd = PXI_CMD_ERROR; r->len = 4; r->args[0] = (uint32_t)PXI_ERR_PROTO; }
 
@@ -93,12 +94,16 @@ static void sd_svc(const pxi_msg_t *q, pxi_msg_t *r)
     case SD_CMD_READ: {
         uint32_t n = q->args[1];
         if (!n || n > SD_BUF_SECTORS) { fail(r); break; }
-        int rc = sd_read(q->args[0], n, (void *)SD_BUF_BASE);
-        sd_info(&i);
+        static uint32_t stage[SD_BUF_SECTORS * 128] __attribute__((aligned(32)));   /* ARM9-private RAM: the SD transfer never writes AXIWRAM directly */
+        int rc = sd_read(q->args[0], n, stage);
+        if (rc == 0) {
+            volatile uint32_t *dst = (volatile uint32_t *)SD_BUF_BASE;
+            for (uint32_t k = 0; k < n * 128; k++) dst[k] = stage[k];
+            ring_hook_clean((const void *)SD_BUF_BASE, n << 9);
+        }
         r->len = 12;
         r->args[0] = (uint32_t)rc;
-        r->args[1] = i.last_status;
-        r->args[2] = i.last_err;
+        sd_last(&r->args[1], &r->args[2]);
         break;
     }
     case SD_CMD_DIAG:
@@ -108,6 +113,13 @@ static void sd_svc(const pxi_msg_t *q, pxi_msg_t *r)
         r->args[1] = (i.retries & 0xFFu) | ((i.reinits & 0xFFu) << 8) | ((i.combo & 0xFFu) << 16);
         r->args[2] = i.clkctl | (i.opt << 16); r->args[3] = i.datactl | (i.d32irq << 16);
         break;
+    case SD_CMD_FAILLOG2: {
+        sd_faillog2_t f;
+        sd_faillog2(&f);
+        r->len = 16;
+        r->args[0] = f.lba; r->args[1] = f.where | (f.blk << 8) | (f.n << 16); r->args[2] = f.clk_opt; r->args[3] = f.cnt;
+        break;
+    }
     case SD_CMD_FAILLOG: {
         sd_faillog_t f;
         sd_faillog(&f);

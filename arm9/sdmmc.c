@@ -11,9 +11,12 @@
 #include "sys.h"
 #include "sd.h"
 
+typedef struct { uint32_t where, blk, lba, n, status, errd, clk_opt, d32dctl, cnt; } snap_t;   /* registers at the moment a read failed */
+
 static struct {
     uint8_t  resp_explicit, bus1, datamode, ready, combo;
     uint32_t clk, last_end;
+    snap_t f_snap;
     uint32_t f_valid, f_rc, f_status, f_errd, f_d32dctl, f_idle;
     uint32_t ccs, v2, rca, sectors, wp_raw, cid[4];
     uint32_t last_status, last_err, resp[4];
@@ -155,6 +158,17 @@ static int wait_flag(uint32_t flag, uint32_t tmo, int err_code)
     }
 }
 
+static snap_t snap;
+
+static void snapshot(uint32_t where, uint32_t blk, uint32_t lba, uint32_t n)
+{
+    snap.where = where; snap.blk = blk; snap.lba = lba; snap.n = n;
+    snap.status = SD32(SD_STATUS); snap.errd = SD32(SD_ERRDETAIL);
+    snap.clk_opt = SD16(SD_CLKCTL) | ((uint32_t)SD16(SD_OPT) << 16);
+    snap.d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16);
+    snap.cnt = SD16(SD_BLKCOUNT) | ((uint32_t)SD16(SD_D32BLKCNT) << 16);
+}
+
 static int read_once(uint32_t lba, uint32_t n, void *dst)
 {
     uint32_t *w = (uint32_t *)dst;
@@ -179,10 +193,10 @@ static int read_once(uint32_t lba, uint32_t n, void *dst)
     SD16(SD_STOP) = n > 1 ? 0x100 : 0;
     uint32_t arg = g.ccs ? lba : lba << 9;
     int rc = send_r1(n > 1 ? 18 : 17, arg, SDR_R1, 0x800u | 0x1000u | (n > 1 ? 0x2000u : 0));
-    if (rc) goto fail;
+    if (rc) { snapshot(1, 0, lba, n); goto fail; }
     for (uint32_t b = 0; b < n; b++) {
         rc = wait_flag(SDST_RXRDY, 500, E_DATATMO);
-        if (rc) goto fail;
+        if (rc) { snapshot(2, b, lba, n); goto fail; }
         if (g.datamode < 2) {
             for (uint32_t i = 0; i < 128; i++) *w++ = SD32(SD_FIFO32);
         } else {
@@ -194,7 +208,7 @@ static int read_once(uint32_t lba, uint32_t n, void *dst)
         SD32(SD_STATUS) = ~SDST_RXRDY;
     }
     rc = wait_flag(SDST_DATAEND, 500, E_DATATMO);
-    if (rc) goto fail;
+    if (rc) { snapshot(3, n, lba, n); goto fail; }
     SD32(SD_STATUS) = ~SDST_DATAEND;
     ring_hook_clean(dst, n << 9);
     g.last_end = now();
@@ -225,7 +239,7 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
     }
     int rc = read_once(lba, n, dst);
     if (rc && !g.f_valid) {                                     /* keep the very first failure for the on-screen diagnostics */
-        g.f_valid = 1; g.f_rc = (uint32_t)rc & 0xFFu; g.f_status = g.last_status; g.f_errd = g.last_err;
+        g.f_snap = snap; g.f_valid = 1; g.f_rc = (uint32_t)rc & 0xFFu; g.f_status = g.last_status; g.f_errd = g.last_err;
         g.f_d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16); g.f_idle = idle > 0xFFFFu ? 0xFFFFu : idle;
     }
     if (rc) {                                                   /* 1st recovery: stop command + pause, retry */
@@ -297,9 +311,14 @@ int sd_init(void)
     return rc;
 }
 
+void sd_faillog2(sd_faillog2_t *o)
+{
+    o->where = g.f_snap.where; o->blk = g.f_snap.blk; o->n = g.f_snap.n; o->lba = g.f_snap.lba; o->clk_opt = g.f_snap.clk_opt; o->cnt = g.f_snap.cnt;
+}
+
 void sd_faillog(sd_faillog_t *o)
 {
-    o->valid = g.f_valid; o->rc = g.f_rc; o->status = g.f_status; o->errd = g.f_errd; o->d32dctl = g.f_d32dctl; o->idle = g.f_idle;
+    o->valid = g.f_valid; o->rc = g.f_rc; o->status = g.f_valid ? g.f_snap.status : 0; o->errd = g.f_valid ? g.f_snap.errd : 0; o->d32dctl = g.f_valid ? g.f_snap.d32dctl : 0; o->idle = g.f_idle;
 }
 
 void sd_modelog(uint32_t m, sd_modelog_t *o)
@@ -309,6 +328,8 @@ void sd_modelog(uint32_t m, sd_modelog_t *o)
     o->step = mlog[m].step; o->rc = mlog[m].rc; o->pass = mlog[m].pass;
     o->status = mlog[m].status; o->errd = mlog[m].errd; o->d32dctl = mlog[m].d32dctl;
 }
+
+void sd_last(uint32_t *status, uint32_t *errd) { *status = g.last_status; *errd = g.last_err; }
 
 void sd_info(sd_info_t *i)
 {

@@ -33,6 +33,7 @@ _Static_assert(sizeof(pxi_msg_t) == 28, "pxi_msg_t layout");
 #define SD_CMD_DIAG        2u  /* reply: args[0] = SD_STATUS, args[1] = retries | reinits<<8 | active combo<<16, args[2] = CLKCTL | OPT<<16, args[3] = DATACTL | D32IRQ<<16 */
 #define SD_CMD_MODELOG     3u  /* request args[0] = combo 0..5 (data mode + clock); reply args[0] = step | rc<<8 | pass<<16 | mode<<24 | clkcode<<26, args[1] = STATUS, args[2] = error detail, args[3] = D32IRQ | DATACTL<<16 */
 #define SD_CMD_FAILLOG     4u  /* reply: args[0] = valid | rc<<8 | idle_ms<<16, args[1] = STATUS, args[2] = error detail, args[3] = D32IRQ | DATACTL<<16 (first failed read after init) */
+#define SD_CMD_FAILLOG2    5u  /* reply: args[0] = lba, args[1] = where | blk<<8 | n<<16, args[2] = CLKCTL | OPT<<16, args[3] = BLKCOUNT | D32BLKCOUNT<<16 */
 #define SD_BUF_BASE      0x1FFE1000u
 #define SD_BUF_SECTORS   32u
 #define PXI_CMD_REPLY    0x8000u    /* reply cmd = request cmd | PXI_CMD_REPLY */

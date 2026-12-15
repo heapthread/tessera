@@ -92,6 +92,7 @@ int pxi11_call(uint16_t svc, uint16_t cmd, const uint32_t args[4], pxi_msg_t *re
         if (rc == PXI_ERR_CORRUPT) return rc;
         if ((pxi_sync_get() & 0xF0u) == PXI_ST_FAULT_BASE) return PXI_ERR_REMOTE;
         if ((uint32_t)(sys_ms() - t0) >= timeout_ms || ++spins > max) return PXI_ERR_TIMEOUT;
+        if (spins > 64) __asm__ volatile("wfi");   /* long waits (SD): sleep until the PXI or timer IRQ instead of hammering AXIWRAM, which the ARM9 is writing */
     }
 }
 

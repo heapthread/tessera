@@ -13,7 +13,8 @@
 
 static struct {
     uint8_t  resp_explicit, bus1, datamode, ready, combo;
-    uint32_t clk;
+    uint32_t clk, last_end;
+    uint32_t f_valid, f_rc, f_status, f_errd, f_d32dctl, f_idle;
     uint32_t ccs, v2, rca, sectors, wp_raw, cid[4];
     uint32_t last_status, last_err, resp[4];
     uint32_t stage;
@@ -167,8 +168,8 @@ static int read_once(uint32_t lba, uint32_t n, void *dst)
     SD16(SD_BLKCOUNT) = (uint16_t)n;
     if (g.datamode < 2) {
         SD16(SD_DATACTL) = g.datamode == 0 ? 0x02 : 0x22;
-        SD16(SD_D32IRQ) = 0x0402;           /* 32-bit mode + flush */
-        SD16(SD_D32IRQ) = 0x1802;           /* 32-bit mode + RX/busy flags enabled */
+        SD16(SD_D32IRQ) = 0x0402;           /* 32-bit mode + flush; the RX/TX IRQ enables (bits 11, 12) stay OFF, as other homebrew does: */
+        SD16(SD_D32IRQ) = 0x0002;           /* the RX-ready flag (bit 8) is polled without them */
         SD16(SD_D32BLKLEN) = 512;
         SD16(SD_D32BLKCNT) = (uint16_t)n;
     } else {
@@ -196,9 +197,11 @@ static int read_once(uint32_t lba, uint32_t n, void *dst)
     if (rc) goto fail;
     SD32(SD_STATUS) = ~SDST_DATAEND;
     ring_hook_clean(dst, n << 9);
+    g.last_end = now();
     return 0;
 fail:
     { uint32_t ks = g.last_status, ke = g.last_err; send(12, 0, SDR_R1B, 0); g.last_status = ks; g.last_err = ke; }
+    g.last_end = now();
     return rc;
 }
 
@@ -212,7 +215,19 @@ static void clock_apply(void) { clock_set(g.clk); delay_ms(1); }
 int sd_read(uint32_t lba, uint32_t n, void *dst)
 {
     if (!g.ready || !n || n > 0xFFFFu) return -1;
+    uint32_t idle = now() - g.last_end;
+    if (idle > 30) {                                            /* after an idle gap, first poke the card with SEND_STATUS (CMD13) */
+        int wrc = send_r1(13, g.rca << 16, SDR_R1, 0);
+        if (wrc && !g.f_valid) {                                /* valid = 2: the wake-up command itself failed */
+            g.f_valid = 2; g.f_rc = (uint32_t)wrc & 0xFFu; g.f_status = g.last_status; g.f_errd = g.last_err;
+            g.f_d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16); g.f_idle = idle > 0xFFFFu ? 0xFFFFu : idle;
+        }
+    }
     int rc = read_once(lba, n, dst);
+    if (rc && !g.f_valid) {                                     /* keep the very first failure for the on-screen diagnostics */
+        g.f_valid = 1; g.f_rc = (uint32_t)rc & 0xFFu; g.f_status = g.last_status; g.f_errd = g.last_err;
+        g.f_d32dctl = SD16(SD_D32IRQ) | ((uint32_t)SD16(SD_DATACTL) << 16); g.f_idle = idle > 0xFFFFu ? 0xFFFFu : idle;
+    }
     if (rc) {                                                   /* 1st recovery: stop command + pause, retry */
         sd_retries++;
         delay_ms(5);
@@ -220,7 +235,7 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
     }
     if (rc) {                                                   /* 2nd recovery: reset controller, re-identify the card, retry */
         sd_reinits++;
-        if (init_card() == 0) { clock_apply(); rc = read_once(lba, n, dst); }
+        if (init_card() == 0) { g.ready = 1; clock_apply(); rc = read_once(lba, n, dst); }
     }
     return rc;
 }
@@ -228,10 +243,10 @@ int sd_read(uint32_t lba, uint32_t n, void *dst)
 static int same(const uint32_t *x, const uint32_t *y, uint32_t n) { for (uint32_t i = 0; i < n; i++) if (x[i] != y[i]) return 0; return 1; }
 
 /* Candidate configurations, tried in this order: {data mode, clock code}. Data mode 1 = DATACTL 0x22 + 32-bit FIFO (value used by other
- * homebrew), 0 = DATACTL 0x02 + 32-bit FIFO, 2 = 16-bit FIFO. Clock 0x01 = HCLK/4, 0x04 = HCLK/16. */
+ * homebrew), 0 = DATACTL 0x02 + 32-bit FIFO, 2 = 16-bit FIFO. Clock 0x01 = HCLK/4, 0x02 = /8, 0x04 = /16. */
 #define NCOMBO 6
-static const uint8_t combo_mode[NCOMBO] = { 1, 0, 1, 0, 2, 2 };
-static const uint8_t combo_clk[NCOMBO]  = { 0x01, 0x01, 0x04, 0x04, 0x01, 0x04 };
+static const uint8_t combo_mode[NCOMBO] = { 1, 0, 2, 1, 2, 2 };
+static const uint8_t combo_clk[NCOMBO]  = { 0x01, 0x01, 0x01, 0x02, 0x02, 0x04 };
 
 /* Acceptance test: 16 rounds over LBAs spread across the card, each with idle gaps of different length. Every round reads sector L, sector
  * L+1 and the 4-sector run starting at L and requires the run to equal the two single reads. step = failing round + 1 (0 = passed). */
@@ -240,7 +255,7 @@ static int combo_test(uint32_t c, uint32_t pass)
     static uint32_t a[128], b[128], big[4 * 128];
     uint32_t lbas[7] = { 0, 2048, 2049, 4096, 100000, 5000000, g.sectors > 64 ? g.sectors - 16 : 0 };
     int step = 0, rc = 0;
-    g.combo = (uint8_t)c; g.datamode = combo_mode[c]; g.clk = combo_clk[c]; g.ready = 1; sd_retries = 0;
+    g.f_valid = 0; g.combo = (uint8_t)c; g.datamode = combo_mode[c]; g.clk = combo_clk[c]; g.ready = 1; sd_retries = 0;
     clock_apply();
     uint32_t li = 0;
     for (uint32_t it = 0; it < 16 && !step; it++) {
@@ -251,7 +266,7 @@ static int combo_test(uint32_t c, uint32_t pass)
         if (!same(big, a, 128) || !same(big + 128, b, 128)) { step = (int)it + 1; rc = -20; break; }
         if ((rc = read_once(l, 1, b)) ) { step = (int)it + 1; break; }
         if (!same(b, a, 128)) { step = (int)it + 1; rc = -21; break; }
-        delay_ms((it & 3) == 0 ? 40 : (it & 7));
+        delay_ms(it == 7 ? 300 : it == 11 ? 700 : (it & 3) == 0 ? 40 : (it & 7));   /* includes long idle gaps: the first mount read comes after one */
     }
     mlog[c].step = (uint8_t)step; mlog[c].rc = (uint8_t)rc; mlog[c].pass = (uint8_t)pass;
     mlog[c].status = SD32(SD_STATUS); mlog[c].errd = g.last_err;
@@ -280,6 +295,11 @@ int sd_init(void)
         rc = -9;
     }
     return rc;
+}
+
+void sd_faillog(sd_faillog_t *o)
+{
+    o->valid = g.f_valid; o->rc = g.f_rc; o->status = g.f_status; o->errd = g.f_errd; o->d32dctl = g.f_d32dctl; o->idle = g.f_idle;
 }
 
 void sd_modelog(uint32_t m, sd_modelog_t *o)

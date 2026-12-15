@@ -110,36 +110,36 @@ static void draw_diag(void)
     bline(8, "SD DIAG (photograph this screen)", 0xFFFFFF);
     t[0] = 0; cat(t, sizeof t, "INIT: "); cat(t, sizeof t, st.init_ok ? "OK" : "FAILED"); cat(t, sizeof t, " rc "); cath(t, sizeof t, st.init_rc, 2);
     cat(t, sizeof t, " stage "); catu(t, sizeof t, st.stage); cat(t, sizeof t, " mode "); cath(t, sizeof t, st.mode, 2);
-    bline(24, t, st.init_ok ? 0x80FF80 : 0xFF6060);
+    bline(20, t, st.init_ok ? 0x80FF80 : 0xFF6060);
     t[0] = 0; cat(t, sizeof t, "CARD: ");
     for (int i = 3; i >= 0; i--) { char c[2] = { (char)(st.name4 >> (8 * i)), 0 }; if (c[0] < 0x20 || c[0] > 0x7E) c[0] = '?'; cat(t, sizeof t, c); }
     { char c[2] = { (char)st.name5, 0 }; if (c[0] < 0x20 || c[0] > 0x7E) c[0] = '?'; cat(t, sizeof t, c); }
     cat(t, sizeof t, (st.flags & 1) ? " SDHC" : " SDSC"); cat(t, sizeof t, (st.flags & 2) ? " V2" : " V1");
     cat(t, sizeof t, (st.flags & 8) ? " 4BIT" : " 1BIT");
-    bline(38, t, 0xC0FFC0);
+    bline(32, t, 0xC0FFC0);
     t[0] = 0; cat(t, sizeof t, "SIZE: "); catu(t, sizeof t, st.sectors_total); cat(t, sizeof t, " SECT = "); catu(t, sizeof t, st.sectors_total >> 11); cat(t, sizeof t, " MB");
-    bline(52, t, 0xC0FFC0);
+    bline(44, t, 0xC0FFC0);
     t[0] = 0; cat(t, sizeof t, "RCA "); cath(t, sizeof t, st.rca, 4); cat(t, sizeof t, "  WP BIT7 "); cat(t, sizeof t, (st.flags & 4) ? "1" : "0");
-    bline(66, t, 0xC0FFC0);
+    bline(56, t, 0xC0FFC0);
     t[0] = 0; cat(t, sizeof t, "MOUNT: ");
     if (!st.init_ok) cat(t, sizeof t, "NO CARD INIT");
     else if (st.mount_rc == FAT_OK) { cat(t, sizeof t, fs.exfat ? "EXFAT OK  PTYPE " : "FAT32 OK  PTYPE "); cath(t, sizeof t, fs.ptype, 2); }
     else { cat(t, sizeof t, "FAILED "); cat(t, sizeof t, st.mount_rc == FAT_E_NOSIG ? "NO 55AA" : st.mount_rc == FAT_E_NOPART ? "NO FAT32/EXFAT PART" : st.mount_rc == FAT_E_NOTFAT32 ? "NOT FAT32/EXFAT" : st.mount_rc == FAT_E_IO ? "IO" : "BPB"); cat(t, sizeof t, " PT "); cath(t, sizeof t, fs.ptype, 2); }
-    bline(80, t, st.mounted ? 0x80FF80 : 0xFF6060);
+    bline(68, t, st.mounted ? 0x80FF80 : 0xFF6060);
     if (st.mounted) {
         t[0] = 0; cat(t, sizeof t, "PART LBA "); catu(t, sizeof t, fs.part_lba); cat(t, sizeof t, " SECT "); catu(t, sizeof t, fs.total_sectors);
-        bline(94, t, 0xC0FFC0);
+        bline(80, t, 0xC0FFC0);
         t[0] = 0; cat(t, sizeof t, "CLUSTERS "); catu(t, sizeof t, fs.clusters); cat(t, sizeof t, "  SEC/CL "); catu(t, sizeof t, 1u << fs.spc_shift);
         cat(t, sizeof t, "  ROOT "); catu(t, sizeof t, fs.root_cluster);
-        bline(108, t, 0xC0FFC0);
+        bline(92, t, 0xC0FFC0);
     }
     t[0] = 0; cat(t, sizeof t, "READS: CALLS "); catu(t, sizeof t, st.calls); cat(t, sizeof t, " SECT "); catu(t, sizeof t, st.sectors); cat(t, sizeof t, " ERR "); catu(t, sizeof t, st.errors);
-    bline(122, t, st.errors ? 0xFFC040 : 0xC0FFC0);
+    bline(104, t, st.errors ? 0xFFC040 : 0xC0FFC0);
     if (st.errors) {
         t[0] = 0; cat(t, sizeof t, "LAST ERR RC "); cath(t, sizeof t, st.last_rc, 8);
-        bline(136, t, 0xFFC040);
+        bline(116, t, 0xFFC040);
         t[0] = 0; cat(t, sizeof t, "ST "); cath(t, sizeof t, st.last_status, 8); cat(t, sizeof t, " DETAIL "); cath(t, sizeof t, st.last_err, 8);
-        bline(148, t, 0xFFC040);
+        bline(126, t, 0xFFC040);
     }
 }
 
@@ -147,24 +147,34 @@ static void diag_regs(void)
 {
     pxi_msg_t rep; char t[48];
     uint32_t a[4] = { 0, 0, 0, 0 };
-    if (pxi11_call(PXI_SVC_SD, SD_CMD_DIAG, a, &rep, 300) != PXI_OK) { bline(158, "REGS: PXI ERROR", 0xFF6060); return; }
+    if (pxi11_call(PXI_SVC_SD, SD_CMD_DIAG, a, &rep, 300) != PXI_OK) { bline(138, "REGS: PXI ERROR", 0xFF6060); return; }
     t[0] = 0; cat(t, sizeof t, "CLK "); cath(t, sizeof t, rep.args[2], 4); cat(t, sizeof t, " OPT "); cath(t, sizeof t, rep.args[2] >> 16, 4);
     cat(t, sizeof t, " DCTL "); cath(t, sizeof t, rep.args[3], 4); cat(t, sizeof t, " D32 "); cath(t, sizeof t, rep.args[3] >> 16, 4);
-    bline(158, t, 0x909090);
+    bline(138, t, 0x909090);
     for (uint32_t m = 0; m < 6; m++) {                         /* per (data mode, clock) acceptance test results from sd_init */
         pxi_msg_t mr; uint32_t ma[4] = { m, 0, 0, 0 };
         if (pxi11_call(PXI_SVC_SD, SD_CMD_MODELOG, ma, &mr, 300) != PXI_OK) continue;
         uint32_t step = mr.args[0] & 0xFFu, md = (mr.args[0] >> 24) & 3u, ck = (mr.args[0] >> 26) & 31u;
-        t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, m); cat(t, sizeof t, " M"); catu(t, sizeof t, md); cat(t, sizeof t, ck == 1 ? " /4 " : " /16 ");
+        t[0] = 0; cat(t, sizeof t, "C"); catu(t, sizeof t, m); cat(t, sizeof t, " M"); catu(t, sizeof t, md); cat(t, sizeof t, ck == 1 ? " /4 " : ck == 2 ? " /8 " : " /16 ");
         if (step == 0xFF) cat(t, sizeof t, "NOT TRIED");
         else if (step == 0) cat(t, sizeof t, "PASSED");
         else { cat(t, sizeof t, "FAIL R"); catu(t, sizeof t, step); cat(t, sizeof t, " RC "); cath(t, sizeof t, (mr.args[0] >> 8) & 0xFFu, 2);
                cat(t, sizeof t, " D "); cath(t, sizeof t, mr.args[3], 8); }
-        bline(170 + 10 * m, t, step == 0 ? 0x80FF80 : (step == 0xFF ? 0x808080 : 0xFFC040));
+        bline(160 + 10 * m, t, step == 0 ? 0x80FF80 : (step == 0xFF ? 0x808080 : 0xFFC040));
     }
     t[0] = 0; cat(t, sizeof t, "RETRY "); catu(t, sizeof t, rep.args[1] & 0xFFu); cat(t, sizeof t, " REINIT "); catu(t, sizeof t, (rep.args[1] >> 8) & 0xFFu);
     cat(t, sizeof t, " USING C"); catu(t, sizeof t, (rep.args[1] >> 16) & 0xFFu);
-    bline(230, t, 0xC0C0FF);
+    bline(222, t, 0xC0C0FF);
+    {   pxi_msg_t fr; uint32_t fa[4] = { 0, 0, 0, 0 };
+        if (pxi11_call(PXI_SVC_SD, SD_CMD_FAILLOG, fa, &fr, 300) == PXI_OK) {
+            if (!(fr.args[0] & 1u)) bline(148, "FIRST READ FAILURE: NONE", 0x80FF80);
+            else {
+                t[0] = 0; cat(t, sizeof t, (fr.args[0] & 3u) == 2 ? "1ST FAIL (CMD13) RC " : "1ST FAIL RC "); cath(t, sizeof t, (fr.args[0] >> 8) & 0xFFu, 2); cat(t, sizeof t, " ST "); cath(t, sizeof t, fr.args[1], 8);
+                cat(t, sizeof t, " IDLE "); catu(t, sizeof t, fr.args[0] >> 16); cat(t, sizeof t, "MS");
+                bline(148, t, 0xFFC040);
+            }
+        }
+    }
 
 }
 

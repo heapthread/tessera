@@ -108,6 +108,14 @@ static void sd_svc(const pxi_msg_t *q, pxi_msg_t *r)
         r->args[1] = (i.retries & 0xFFu) | ((i.reinits & 0xFFu) << 8) | ((i.combo & 0xFFu) << 16);
         r->args[2] = i.clkctl | (i.opt << 16); r->args[3] = i.datactl | (i.d32irq << 16);
         break;
+    case SD_CMD_FAILLOG: {
+        sd_faillog_t f;
+        sd_faillog(&f);
+        r->len = 16;
+        r->args[0] = f.valid | (f.rc << 8) | (f.idle << 16);
+        r->args[1] = f.status; r->args[2] = f.errd; r->args[3] = f.d32dctl;
+        break;
+    }
     case SD_CMD_MODELOG: {
         sd_modelog_t m;
         sd_modelog(q->args[0], &m);

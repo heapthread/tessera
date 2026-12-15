@@ -1,0 +1,36 @@
+# SD card + FAT32 (M3, read-only)
+
+**Status: UNTESTED on hardware.** FAT32 logic is host-tested (tests/fat_test.c, real image from mkfs.fat + mtools: MBR, LFN, subdirs, 3 MB multi-cluster file, random-offset reads). The SD controller driver cannot be tested off-device and several register details are inferred, see below.
+
+## Architecture
+- **ARM9** owns the SD/MMC controller (0x10006000, port 0 = SD). `arm9/sdmmc.c`, PXI service 3 (`include/pxi_proto.h`): `INIT`, `READ(lba, n<=32)`, `DIAG`.
+- Data path: ARM9 reads into a 16 KiB buffer at `0x1FFE1000` (AXIWRAM, below the ARM11 stacks), cleans its cache, replies; ARM11 copies it out. ARM11 D-cache is off, so no cache care there.
+- **ARM11** runs `shared/fat.c` (FAT32 reader, no division, no malloc) over a "read N sectors" callback and the browser UI `arm11/sdui.c`.
+- **Read-only.** There is no write path. Rule for when one is added: every SD write is wrapped by the notification LED (MCU 0x2D, via the existing MCU service) and the on-screen indicator. Reads already light the on-screen "SD" box (top right, red while the card is being read).
+- **NAND is never touched**: the driver only writes port-select 0.
+
+## Hardware facts used, and where they come from
+| Fact | Source |
+|---|---|
+| Base 0x10006000, CMD 0x00, PORTSEL 0x02 (0 = SD, 1 = NAND), ARG 0x04, STOP 0x08, BLKCOUNT 0x0A, RESP 0x0C.., STATUS 0x1C, CLKCTL 0x24, BLKLEN 0x26, OPT 0x28, FIFO 0x30, RESET 0xE0, HCLK 67.03 MHz | 3dbrew EMMC Registers |
+| STATUS0 bit5 = card inserted (asserts ~250 ms after enable) | 3dbrew EMMC Registers |
+| CMD bit layout, IRQ_STATUS bits (0 resp end, 2 data end, 16-22 errors, 24 RX ready, 30 busy), clock one-hot divider + bit8 enable, OPT bit15 (1 = 1-bit), reset value 0x40EE, STOP bit8 auto CMD12, DATA_CTL 0xD8 bit1, DATA32 block at 0x100 (IRQ/len/count/FIFO 0x10C), soft reset | DSiBrew SD/MMC/SDIO Registers (3dbrew says the 3DS interface is "very similar") |
+| SD protocol (CMD0/8/55/ACMD41/2/3/9/7/ACMD6/16/17/18/12, R1 error mask, CSD v1/v2 capacity) | SD Physical Layer simplified spec |
+
+## Assumptions the hardware test will confirm or refute
+`sd_init()` tries alternatives in order and **reports which one worked** (bottom screen, `mode` byte):
+1. **Response type field**: first "auto" (0), then explicit codes R1=4, R1b=5, R2=6, R3=7, none=3 (Linux TMIO values). `mode` bit4 set = explicit.
+2. **Bus**: 4-bit first, then 1-bit. `mode` bit5 set = 1-bit.
+3. **Data FIFO**: `mode` low nibble 0 = DATA_CTL 0x02 + 32-bit FIFO, 1 = DATA_CTL 0x22 + 32-bit FIFO (0x22 is from memory of other homebrew; bit5 is undocumented on the pages above), 2 = 16-bit FIFO.
+4. Clock: HCLK/256 (262 kHz) for identification, then HCLK/4 (16.8 MHz) for transfers.
+5. STATUS bit7 polarity (write protect) unknown: shown raw as "WP BIT7". Needed before any write support.
+6. R2 (CSD/CID) registers hold bits 127:8 (CRC byte stripped); capacity and card name are decoded on that assumption.
+
+If init fails, the bottom screen shows the failing **stage** (1 no card, 2 CMD0, 3 CMD8, 4 ACMD41, 5 CMD2, 6 CMD3, 7 CMD9, 8 CMD7, 9 ACMD6, 10 CMD16), last STATUS word and error-detail register, and the live controller registers.
+
+## FAT32
+512-byte sectors only; MBR (partition type 0x0B/0x0C) or superfloppy; FAT12/16/exFAT are reported as "NOT FAT32" (a card larger than 32 GB is usually exFAT). Long file names are read (non-ASCII shown as `?`). The font has no lowercase, so names display upper-case.
+
+## Browser controls
+Up/Down (hold repeats), L/R page, A open directory / view file, B parent directory (or back from file view), START re-init the card. Hold **SELECT at boot** to get the M2 input/MCU diagnostic screen instead.
+File view: size, hex dump of the first 32 bytes, CRC32 of the first 8 MB, time and KB/s. Compare the CRC32 with the same file on a PC.

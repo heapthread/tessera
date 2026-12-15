@@ -25,6 +25,14 @@ _Static_assert(sizeof(pxi_msg_t) == 28, "pxi_msg_t layout");
 #define MCU_CMD_PROBE      0u  /* request args[0] = bus 1/2; reply args[0] = ok | reg00<<8 | reg0B<<16 | reg0F<<24, args[1] = raw I2C_CNT */
 #define MCU_CMD_STATUS     1u  /* request args[0] = bus; reply args[0] = failed-read mask (bit0 0x0B, bit1 0x0F, bit2 0x10); args[1] = pct | flags<<8 | events<<16 */
 #define MCU_CMD_LED        2u  /* request args[0] = r | g<<8 | b<<16, args[1] = bus; reply args[0] = 1 ok */
+/* SD service (ARM9 owns the SD/MMC controller; data goes through a buffer in AXIWRAM, ARM11 reads it after the reply). */
+#define PXI_SVC_SD       3u
+#define SD_CMD_INIT        0u  /* reply: args[0] = status(0 ok) | stage<<8 | mode<<16 | pnm5<<24; args[1] = sectors; args[2] = flags | rca<<16
+                                  (flags: bit0 SDHC, bit1 v2 card, bit2 write-protected, bit3 4-bit bus); args[3] = CID bytes 3..6 (name chars 1-4) */
+#define SD_CMD_READ        1u  /* request args[0] = lba, args[1] = count (<= SD_BUF_SECTORS); reply args[0] = status, args[1] = STATUS reg, args[2] = error detail */
+#define SD_CMD_DIAG        2u  /* reply: args[0] = SD_STATUS, args[1] = error detail, args[2] = CLKCTL | OPT<<16, args[3] = DATACTL | D32IRQ<<16 */
+#define SD_BUF_BASE      0x1FFE1000u
+#define SD_BUF_SECTORS   32u
 #define PXI_CMD_REPLY    0x8000u    /* reply cmd = request cmd | PXI_CMD_REPLY */
 #define PXI_CMD_ERROR    0xFFFFu    /* args[0] = PXI_ERR_*, e.g. unknown service */
 #define PXI_PONG_MAGIC   0x504F4E47u /* 'PONG' in args[3] of a ping reply */

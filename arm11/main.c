@@ -11,6 +11,7 @@
 #include "hw/i2c.h"
 #include "../arm9/svc.h"
 #include "../ui/text.h"
+#include "sdui.h"
 
 void mmu_init(void);
 void gic_init(void);
@@ -277,6 +278,13 @@ void arm11_main(void)
     uint32_t mk_x = 0, mk_y = 0; int mk_on = 0;
 
     if (link) {
+        /* M3: default is the SD browser. Hold SELECT at boot for the M2 input/MCU diagnostic screen. */
+        uint32_t k0 = hid_pressed(HID_PAD);
+        rc = call(PXI_SVC_HID, HID_CMD_BUTTONS, 0, &rep, 200);
+        if (rc == PXI_OK) k0 |= rep.args[0];
+        if (!(k0 & KEY_SELECT) && have_top && have_bot) sdui_run(&top, &bot);
+        fb_rect(&top, 0, 0, top.width, top.height, BG);
+        text_draw(&top, 8, 6, 3, 0xFFFFFF, "TESSERA M2");
         mcu_probe_all();
         codec_select();
         selected = 1; last_sel = arm11_ms;

@@ -1,0 +1,232 @@
+/* ARM9 SD card driver (M3, READ-ONLY). Controller port 0 (SD) only; port 1 is NAND and is never selected.
+ * Protocol: SD Physical Layer simplified spec (CMD0/8/55/ACMD41/2/3/9/7/ACMD6/16/17/18/12, R1/R2/R3/R6/R7 formats, CSD v1/v2).
+ * Register facts: include/hw/sdmmc.h. The 3DS-specific parts that are not documented for sure (response-type encoding,
+ * 32-bit FIFO enable values) are handled by trying alternatives in a fixed order during sd_init() and reporting which one worked:
+ *   resp: 0 = "auto" response type, 1 = explicit R1/R2/R3 type codes; datamode: 0 = DATACTL 0x02 + 32-bit FIFO,
+ *   1 = DATACTL 0x22 + 32-bit FIFO, 2 = 16-bit FIFO; bus: 4-bit first, then 1-bit. See docs/sd.md. */
+#include <stdint.h>
+#include "hw/sdmmc.h"
+#include "pxi_proto.h"
+#include "ring.h"
+#include "sys.h"
+#include "sd.h"
+
+static struct {
+    uint8_t  resp_explicit, bus1, datamode, ready;
+    uint32_t ccs, v2, rca, sectors, wp_raw, cid[4];
+    uint32_t last_status, last_err, resp[4];
+    uint32_t stage;
+} g;
+
+static uint32_t now(void) { return sys_ms(); }
+static void delay_ms(uint32_t ms) { uint32_t t = now(); while ((uint32_t)(now() - t) < ms + 1) { } }
+
+enum { E_BUSY = -2, E_CMDERR = -3, E_CMDTMO = -4, E_R1 = -5, E_DATATMO = -6, E_DATAERR = -7 };
+
+static void record_err(uint32_t st) { g.last_status = st; g.last_err = SD32(SD_ERRDETAIL); }
+
+/* Send a command and wait for the response. extra = data/direction/multi flags and the 0x40 app-command flag. */
+static int send(uint32_t idx, uint32_t arg, uint32_t rtype, uint32_t extra)
+{
+    uint32_t t0 = now(), st;
+    while (SD32(SD_STATUS) & SDST_BUSY)
+        if ((uint32_t)(now() - t0) > 500) { record_err(SD32(SD_STATUS)); return E_BUSY; }
+    SD32(SD_STATUS) = ~(SDST_RESPEND | SDST_DATAEND | SDST_ERRMASK | SDST_ILLEGAL);
+    SD32(SD_ARG) = arg;
+    if (!g.resp_explicit && idx != 0) rtype = SDR_AUTO;
+    SD16(SD_CMD) = (uint16_t)(idx | rtype | extra);
+    t0 = now();
+    for (;;) {
+        st = SD32(SD_STATUS);
+        if (st & (SDST_ERRMASK | SDST_ILLEGAL)) { record_err(st); return E_CMDERR; }
+        if (st & SDST_RESPEND) break;
+        if ((uint32_t)(now() - t0) > 300) { record_err(st); return E_CMDTMO; }
+    }
+    for (int i = 0; i < 4; i++) g.resp[i] = SD32(SD_RESP + 4u * (uint32_t)i);
+    SD32(SD_STATUS) = ~SDST_RESPEND;
+    g.last_status = st;
+    return 0;
+}
+
+#define R1_ERR 0xFDF80000u
+static int send_r1(uint32_t idx, uint32_t arg, uint32_t rtype, uint32_t extra)
+{
+    int rc = send(idx, arg, rtype, extra);
+    if (rc) return rc;
+    return (g.resp[0] & R1_ERR) ? E_R1 : 0;
+}
+static int send_app(uint32_t idx, uint32_t arg, uint32_t rtype)
+{
+    int rc = send_r1(55, g.rca << 16, SDR_R1, 0);
+    if (rc) return rc;
+    return send(idx, arg, rtype, 0x40);
+}
+
+static void clock_set(uint32_t code)
+{
+    SD16(SD_CLKCTL) = 0;
+    SD16(SD_CLKCTL) = (uint16_t)code;
+    SD16(SD_CLKCTL) = (uint16_t)(code | 0x100u);
+}
+
+static void ctrl_reset(void)
+{
+    SD16(SD_RESET) = 0; delay_ms(2); SD16(SD_RESET) = 1; delay_ms(2);
+    SD32(SD_IRMASK) = 0;
+    SD16(SD_PORTSEL) = 0;                  /* SD card slot. Never 1 (NAND). */
+    SD16(SD_OPT) = 0xC0EE;                 /* 1-bit bus, reset-value timeouts */
+    SD16(SD_BLKLEN) = 512;
+    SD16(SD_STOP) = 0;
+}
+
+static void csd_capacity(void)
+{
+    const uint32_t *r = g.resp;            /* R2: controller returns CSD bits 127:8 in RESP0..3 (CRC byte stripped) */
+    uint32_t ver = (r[3] >> 22) & 3u;
+    if (ver == 1) {
+        uint32_t c_size = (r[1] >> 8) & 0x3FFFFFu;
+        g.sectors = (c_size + 1) << 10;
+    } else {
+        uint32_t bl = (r[2] >> 8) & 0xFu;
+        uint32_t c_size = ((r[2] & 3u) << 10) | (r[1] >> 22);
+        uint32_t mult = (r[1] >> 7) & 7u;
+        uint32_t blocks = (c_size + 1) << (mult + 2);
+        g.sectors = bl >= 9 ? blocks << (bl - 9) : blocks >> (9 - bl);
+    }
+}
+
+static int init_card(void)
+{
+    int rc;
+    g.ready = 0; g.ccs = g.v2 = g.rca = g.sectors = 0;
+    uint32_t t0 = now();
+    int had = (SD32(SD_STATUS) & SDST_INSERTED) != 0;
+    ctrl_reset();
+    for (;;) {                              /* 3dbrew: insertion bit can take ~250 ms to assert after enabling */
+        if (SD32(SD_STATUS) & SDST_INSERTED) break;
+        if ((uint32_t)(now() - t0) > 600) { if (!had) { g.stage = 1; return -1; } break; }
+    }
+    g.wp_raw = (SD32(SD_STATUS) & SDST_NOWP) ? 1 : 0;
+    clock_set(0x40);                        /* HCLK/256 = 262 kHz for identification */
+    delay_ms(5);
+    g.stage = 2; send(0, 0, SDR_NONE, 0);
+    delay_ms(2);
+    g.stage = 3;
+    rc = send(8, 0x1AA, SDR_R1, 0);
+    if (rc == 0 && (g.resp[0] & 0xFFFu) == 0x1AAu) g.v2 = 1;
+    else if (rc == 0) { g.stage = 3; return -1; }
+    g.stage = 4;
+    t0 = now();
+    for (;;) {
+        rc = send_app(41, 0x00FF8000u | (g.v2 ? 0x40000000u : 0), SDR_R3);
+        if (rc == 0 && (g.resp[0] & 0x80000000u)) { g.ccs = (g.resp[0] >> 30) & 1u; break; }
+        if ((uint32_t)(now() - t0) > 1500) return rc ? rc : -1;
+        delay_ms(5);
+    }
+    g.stage = 5; rc = send(2, 0, SDR_R2, 0); if (rc) return rc;
+    for (int i = 0; i < 4; i++) g.cid[i] = g.resp[i];
+    g.stage = 6; rc = send(3, 0, SDR_R1, 0); if (rc) return rc;
+    g.rca = g.resp[0] >> 16;
+    g.stage = 7; rc = send(9, g.rca << 16, SDR_R2, 0); if (rc) return rc;
+    csd_capacity();
+    g.stage = 8; rc = send_r1(7, g.rca << 16, SDR_R1B, 0); if (rc) return rc;
+    if (!g.bus1) {
+        g.stage = 9; rc = send_app(6, 2, SDR_R1); if (rc) return rc;
+        SD16(SD_OPT) = 0x40EE;              /* bit15 = 0: 4-bit bus */
+    }
+    if (!g.ccs) { g.stage = 10; rc = send_r1(16, 512, SDR_R1, 0); if (rc) return rc; }
+    clock_set(0x01);                        /* HCLK/4 = 16.8 MHz, inside the 25 MHz default-speed limit */
+    delay_ms(1);
+    return 0;
+}
+
+static int wait_flag(uint32_t flag, uint32_t tmo, int err_code)
+{
+    uint32_t t0 = now(), st;
+    for (;;) {
+        st = SD32(SD_STATUS);
+        if (st & (SDST_ERRMASK | SDST_ILLEGAL)) { record_err(st); return E_DATAERR; }
+        if (st & flag) return 0;
+        if ((uint32_t)(now() - t0) > tmo) { record_err(st); return err_code; }
+    }
+}
+
+int sd_read(uint32_t lba, uint32_t n, void *dst)
+{
+    uint32_t *w = (uint32_t *)dst;
+    if (!g.ready) return -1;
+    if (!n || n > 0xFFFFu) return -1;
+    SD16(SD_PORTSEL) = 0;
+    SD16(SD_BLKLEN) = 512;
+    SD16(SD_BLKCOUNT) = (uint16_t)n;
+    if (g.datamode < 2) {
+        SD16(SD_DATACTL) = g.datamode == 0 ? 0x02 : 0x22;
+        SD16(SD_D32IRQ) = 0x0402;           /* 32-bit mode + flush */
+        SD16(SD_D32IRQ) = 0x1802;           /* 32-bit mode + RX/busy flags enabled */
+        SD16(SD_D32BLKLEN) = 512;
+        SD16(SD_D32BLKCNT) = (uint16_t)n;
+    } else {
+        SD16(SD_DATACTL) = 0;
+        SD16(SD_D32IRQ) = 0;
+    }
+    SD16(SD_STOP) = n > 1 ? 0x100 : 0;
+    uint32_t arg = g.ccs ? lba : lba << 9;
+    int rc = send_r1(n > 1 ? 18 : 17, arg, SDR_R1, 0x800u | 0x1000u | (n > 1 ? 0x2000u : 0));
+    if (rc) goto fail;
+    for (uint32_t b = 0; b < n; b++) {
+        rc = wait_flag(SDST_RXRDY, 500, E_DATATMO);
+        if (rc) goto fail;
+        if (g.datamode < 2) {
+            for (uint32_t i = 0; i < 128; i++) *w++ = SD32(SD_FIFO32);
+        } else {
+            for (uint32_t i = 0; i < 128; i++) {
+                uint32_t lo = SD16(SD_FIFO16), hi = SD16(SD_FIFO16);
+                *w++ = lo | (hi << 16);
+            }
+        }
+        SD32(SD_STATUS) = ~SDST_RXRDY;
+    }
+    rc = wait_flag(SDST_DATAEND, 500, E_DATATMO);
+    if (rc) goto fail;
+    SD32(SD_STATUS) = ~SDST_DATAEND;
+    ring_hook_clean(dst, n << 9);
+    return 0;
+fail:
+    if (n > 1) { uint32_t ks = g.last_status, ke = g.last_err; send(12, 0, SDR_R1B, 0); g.last_status = ks; g.last_err = ke; }
+    return rc;
+}
+
+int sd_init(void)
+{
+    static uint32_t probe[128];
+    int rc = -1;
+    g.stage = 0;
+    for (uint32_t pass = 0; pass < 4; pass++) {         /* resp: auto first then explicit; bus: 4-bit first then 1-bit */
+        g.resp_explicit = (uint8_t)(pass >> 1);
+        g.bus1 = (uint8_t)(pass & 1);
+        rc = init_card();
+        if (rc) continue;
+        for (uint32_t m = 0; m < 3; m++) {
+            g.datamode = (uint8_t)m;
+            g.ready = 1;
+            if (sd_read(0, 1, probe) == 0) { g.stage = 0; return 0; }
+        }
+        g.ready = 0;
+        rc = -9;
+    }
+    return rc;
+}
+
+void sd_info(sd_info_t *i)
+{
+    i->stage = g.stage;
+    i->mode = (uint32_t)g.datamode | ((uint32_t)g.resp_explicit << 4) | ((uint32_t)g.bus1 << 5);
+    i->sectors = g.sectors;
+    i->flags = (g.ccs ? 1u : 0) | (g.v2 ? 2u : 0) | (g.wp_raw ? 4u : 0) | (g.bus1 ? 0 : 8u);
+    i->rca = g.rca;
+    i->name4 = g.cid[2];
+    i->name5 = g.cid[1] >> 24;
+    i->last_status = g.last_status; i->last_err = g.last_err;
+    i->clkctl = SD16(SD_CLKCTL); i->opt = SD16(SD_OPT); i->datactl = SD16(SD_DATACTL); i->d32irq = SD16(SD_D32IRQ);
+    i->status_now = SD32(SD_STATUS);
+}

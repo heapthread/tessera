@@ -5,6 +5,7 @@
 #include "hw/i2c.h"
 #include "pxi.h"
 #include "svc.h"
+#include "sd.h"
 
 static void fail(pxi_msg_t *r) { r->cmd = PXI_CMD_ERROR; r->len = 4; r->args[0] = (uint32_t)PXI_ERR_PROTO; }
 
@@ -75,10 +76,46 @@ static void mcu_svc(const pxi_msg_t *q, pxi_msg_t *r)
     }
 }
 
+static void sd_svc(const pxi_msg_t *q, pxi_msg_t *r)
+{
+    sd_info_t i;
+    switch (q->cmd) {
+    case SD_CMD_INIT: {
+        int rc = sd_init();
+        sd_info(&i);
+        r->len = 16;
+        r->args[0] = (uint32_t)(rc & 0xFF) | (i.stage << 8) | (i.mode << 16) | (i.name5 << 24);
+        r->args[1] = i.sectors;
+        r->args[2] = i.flags | (i.rca << 16);
+        r->args[3] = i.name4;
+        break;
+    }
+    case SD_CMD_READ: {
+        uint32_t n = q->args[1];
+        if (!n || n > SD_BUF_SECTORS) { fail(r); break; }
+        int rc = sd_read(q->args[0], n, (void *)SD_BUF_BASE);
+        sd_info(&i);
+        r->len = 12;
+        r->args[0] = (uint32_t)rc;
+        r->args[1] = i.last_status;
+        r->args[2] = i.last_err;
+        break;
+    }
+    case SD_CMD_DIAG:
+        sd_info(&i);
+        r->len = 16;
+        r->args[0] = i.status_now; r->args[1] = i.last_err;
+        r->args[2] = i.clkctl | (i.opt << 16); r->args[3] = i.datactl | (i.d32irq << 16);
+        break;
+    default: fail(r);
+    }
+}
+
 /* Returns 1 if handled. SYS ping stays in main.c. */
 void arm9_svc_handle(const pxi_msg_t *q, pxi_msg_t *r)
 {
     if (q->service == PXI_SVC_HID) hid_svc(q, r);
     else if (q->service == PXI_SVC_MCU) mcu_svc(q, r);
+    else if (q->service == PXI_SVC_SD) sd_svc(q, r);
     else fail(r);
 }

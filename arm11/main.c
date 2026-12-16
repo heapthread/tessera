@@ -559,6 +559,7 @@ void arm11_main(void)
     dbg_mark(6);
     kthread_create("app", app_main, 0, PRIO_NORMAL, 8, 1);        /* 32 KiB stack */
     kthread_create("hb", hb_thread, 0, 6, 2, 1);
+    { extern volatile int ktest_skip_faults; ktest_skip_faults = !!(hid_pressed(HID_PAD) & KEY_Y); }   /* hold Y at boot: skip the user-fault tests */
     if (!(hid_pressed(HID_PAD) & KEY_X)) kthread_create("ktest", ktest_thread, 0, 5, 4, 1);   /* hold X at boot: no self-tests (isolation) */
     dbg_mark(7);
     sched_start();

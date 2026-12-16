@@ -87,8 +87,11 @@ static uint32_t spawn_join(void (*fn)(void *), void *arg, uint32_t prio, thread_
 /* each case: user function, target address, expected fault kind and status low nibble */
 typedef struct { const char *name; void (*fn)(void *); uint32_t addr; uint32_t kind, fsr; int guard; } ftest_t;
 
+volatile int ktest_skip_faults;
+
 static void t_faults(void)
 {
+    if (ktest_skip_faults) { begin("USER FAULT TESTS"); finish(-1); return; }
     static const ftest_t tab[] = {
         { "USR READ KERNEL DATA", ut_read,  0, FK_DABT, FSR_PERM_PAGE, 0 },
         { "USR WRITE OWN TEXT",   ut_write, 0, FK_DABT, FSR_PERM_PAGE, 0 },

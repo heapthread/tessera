@@ -45,6 +45,7 @@ static uint32_t *pick(thread_t *c)
     want_front = 0;
     thread_t *n = rq_pop_best();
     if (!n) kpanic("NO RUNNABLE THREAD", 0, 0, 0, c->name);   /* idle thread is always runnable: cannot happen */
+    if (n->user && !n->cpu_ticks && !n->fault_kind) dbg_mark(37 + (n->prio & 1u));   /* a user thread is about to run */
     n->state = T_RUN; n->slice = SLICE_MS;
     if (n != c) nswitch++;
     cur = n; need_resched = 0;
@@ -88,6 +89,8 @@ uint32_t *sched_irq(uint32_t *sp)
     return sp;
 }
 
+void dbg_abort_entry(uint32_t type) { dbg_mark(40 + type); }   /* marks 41 undef, 43 pabt, 44 dabt */
+
 /* ---- user fault: kill the thread and move on (abort mode, IRQs masked) ---- */
 uint32_t *fault_c(uint32_t type, uint32_t *f)   /* f[0]=spsr f[1..13]=r0-r12 f[14]=faulting pc */
 {
@@ -96,6 +99,7 @@ uint32_t *fault_c(uint32_t type, uint32_t *f)   /* f[0]=spsr f[1..13]=r0-r12 f[1
     __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(dfar));
     __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(ifsr));
     __asm__ volatile("mrc p15, 0, %0, c6, c0, 2" : "=r"(ifar));
+    dbg_mark(36);
     uint32_t addr = type == FK_DABT ? dfar : type == FK_PABT ? ifar : f[14];
     uint32_t st   = type == FK_DABT ? dfsr : type == FK_PABT ? ifsr : 0;
     if ((f[0] & 0x1Fu) != 0x10u || !started || cur->prio == PRIO_IDLE)

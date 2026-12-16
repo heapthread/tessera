@@ -69,6 +69,8 @@ svc_from_kernel:
     stmfd sp!, {r0-r12, lr}             @ [1..13]=r0-r12  [14]=pc
     mrs   r1, spsr
     stmfd sp!, {r1}                     @ [0]=spsr
+    mov   r0, #\type
+    bl    dbg_abort_entry               @ progress marker only (r0-r12 are saved)
     mov   r1, sp
     mov   r0, #\type
     bl    fault_c                       @ returns the frame sp to resume (user-mode faults only; kernel faults panic)

@@ -106,3 +106,12 @@ with FB 1/0 (the "counter stands still" test could fire by coincidence: VCount e
   `ui_text`), so even bare text no longer reads VRAM.
 - Benchmark page gains VRAM burst (stm) and RAM write rows: gradient 27 ms for 154 KB means VRAM writes run at ~6 MB/s, so the
   next step depends on whether bursts or RAM-side composition are faster.
+
+## M5 hardware status (Old 3DS XL, build 1154cf6)
+Verified: both screens SYNC VCNT, no fallbacks; idle 60 fps (frame intervals 16-17 ms); after a page trip plus idle LATE 5, MISSED 3
+(page-change repaints). Bottom worst frame 31 ms (TXT 26, GRAD 4), top 3 ms. Defaults: fast text on, new settle on, fast VRAM on,
+hw flip triple buffering, static top logo.
+Benchmark (ms): 20 fills 50, 4 alpha fills 424, 60 text lines 232, 50 ARGB blits 375, 10 gradients 41, VRAM word write 288 KB x4 12,
+VRAM read 72 KB 4, VRAM burst 4, RAM word write 288 KB x4 40. VRAM is fast with write-combining; RAM (D-cache off) is slower than VRAM.
+Open: page-change repaint of the bottom screen costs ~26 ms in text (font data is read from uncached RAM); options: lazy rows, split
+over two frames, or copy the font into cached/VRAM-like memory. Menu scrolling fps not yet reported.

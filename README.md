@@ -55,5 +55,5 @@ Build: `make`, copy `build/tessera.firm` to `/luma/payloads/`, boot holding Star
 - Default screen is the kernel monitor. **Top:** self-test list; each line PASS (green), FAIL (red), SKIP; last line says `ALL SELF-TESTS PASSED` when done (takes about 5 s). **Bottom:** uptime, context switches, user faults killed, free pool pages, PXI counters, thread table.
 - Photograph both screens after the top line turns green or red. A red `TESSERA KERNEL PANIC` screen: photograph it (message, thread, pc, address, status).
 - Press START for the M3 SD browser (it now runs as a thread; check it still lists files). Hold SELECT at boot to skip the monitor (old M2 screen).
-- Hold **B** at boot for safe mode (D-cache off). If the default boot fails and safe mode works, the D-cache is the culprit.
+- D-cache is off by default; hold **A** at boot to enable it (test this second).
 - Kernel self-test without hardware: `make qemu-test`.

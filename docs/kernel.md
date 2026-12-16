@@ -19,7 +19,7 @@ One address space, VA == PA, ARMv6 short descriptors with SCTLR.XP = 1 (v6 forma
 | page pool `0x24000000`, 32 MiB (4096 on QEMU) | per page: kernel RW XN **write-back cached** by default; guard pages unmapped; user stacks user RW XN | thread stacks |
 | everything else | unmapped: any access faults | e.g. ARM9 RAM, DSP memory, the rest of AXIWRAM |
 
-The D-cache is only used for the pool; all device, shared and kernel-global memory stays strongly ordered. **Hold B while booting for safe mode** (D-cache off, pool uncached-equivalent: SCTLR.C = 0). The pool is pattern-tested with the MMU off before use; if FCRAM at that address is not usable the kernel panics with that message.
+The D-cache is only used for the pool; all device, shared and kernel-global memory stays strongly ordered. **Hold A while booting to turn the D-cache on** (default is OFF until proven on hardware; SCTLR.C = 0 makes the pool effectively uncached). The pool is pattern-tested with the MMU off before use; if FCRAM at that address is not usable the kernel panics with that message.
 Linker script sections are 4 KiB aligned (`arm11/sections.ld`), so the image grows by padding (about 24 KiB).
 
 Fault status codes checked by the self-test: `0xF` page permission, `0xD` section permission, `0x5` section translation, `0x7` page translation.

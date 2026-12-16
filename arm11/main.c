@@ -35,8 +35,9 @@ volatile int pxi_link_up;
  * 14 app thread, 15 PXI attached). Plain pixel writes, no dependency on the scheduler. */
 void dbg_mark(uint32_t n)
 {
-    if (!have_top) return;
-    fb_rect(&top, 8 + 14 * n, 226, 10, 10, 0x20FF20);
+    /* drawn right of centre on the top screen (the left half was found clipped on hardware) and on the bottom screen too */
+    if (have_top) fb_rect(&top, 200 + 11 * n, 226, 9, 9, 0x20FF20);
+    if (bot.base) fb_rect(&bot, 100 + 13 * n, 226, 10, 10, 0x20FF20);
 }
 uint32_t kinfo_pool_base;
 
@@ -506,8 +507,8 @@ void arm11_main(void)
     }
 
     dbg_mark(0);
-    /* Hold B while booting: D-cache stays off (safe mode). Default: D-cache on, pool memory cached. */
-    int dcache = !(hid_pressed(HID_PAD) & KEY_B);
+    /* D-cache is OFF by default until it is proven on hardware (first M4 runs showed half the screen missing); hold A at boot to turn it on. */
+    int dcache = !!(hid_pressed(HID_PAD) & KEY_A);
 
     /* The bootloader's framebuffers may sit anywhere in FCRAM (M4 first hardware run: the top framebuffer overlapped the old fixed
      * pool, whose cached pages hid half of the text). Choose the pool as the first 16 MiB window, 1 MiB aligned in FCRAM, that

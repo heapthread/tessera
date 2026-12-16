@@ -19,6 +19,11 @@ void vm_init(const vm_plat_t *p, int dcache);   /* builds tables, turns MMU (+ I
 void vm_prot_pool(uint32_t pa, uint32_t npages, vm_prot_t p);   /* change protection of pool pages (updates TLB) */
 int  vm_in_guard(uint32_t addr);                /* 1 if addr is an unmapped page inside the pool */
 int  vm_dcache_on(void);
+/* M6: 1 if every byte of [addr, addr+len) is mapped and user accessible (readable, or readable and writable when write != 0). Looks at the
+ * real page table descriptors, so it answers exactly what the MMU would do for a user-mode access. Only pool and image pages can qualify. */
+int  vm_user_ok(uint32_t addr, uint32_t len, int write);
+/* After writing code into memory: clean the D-cache, invalidate the I-cache and branch predictor. */
+void vm_code_sync(void);
 /* Retype the plain 1 MiB sections covering [pa, pa+len) (framebuffers) as write-combining (wc=1) or strongly ordered (wc=0).
  * Drains the write buffer first and flushes the TLB after. Sections that are not plain kernel sections are left alone. */
 void vm_fb_type(uint32_t pa, uint32_t len, int wc);

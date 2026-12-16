@@ -204,6 +204,40 @@ uint32_t thread_join(thread_t *t)
     return code;
 }
 
+uint32_t thread_join_info(thread_t *t, uint32_t fault[4])
+{
+    sem_wait(&t->join);
+    uint32_t f = irq_save();
+    uint32_t code = t->exit_code;
+    fault[0] = t->fault_kind; fault[1] = t->fault_addr; fault[2] = t->fault_status; fault[3] = t->fault_pc;
+    release(t);
+    irq_restore(f);
+    return code;
+}
+
+int thread_kill(uint32_t id)
+{
+    uint32_t f = irq_save();
+    thread_t *t = 0;
+    for (uint32_t i = 1; i < MAX_THREADS; i++)
+        if (threads[i].id == id && threads[i].user && (threads[i].state == T_READY || threads[i].state == T_SLEEP)) t = &threads[i];
+    if (!t || t == cur) { irq_restore(f); return -1; }
+    if (t->state == T_READY) {                       /* unlink from its ready queue */
+        thread_t **pp = &rq_head[t->prio], *prev = 0;
+        while (*pp && *pp != t) { prev = *pp; pp = &(*pp)->next; }
+        if (*pp) {
+            *pp = t->next;
+            if (rq_tail[t->prio] == t) rq_tail[t->prio] = prev;
+            if (!rq_head[t->prio]) rq_bits &= ~(1u << t->prio);
+        }
+    }
+    t->next = 0; t->exit_code = THREAD_KILLED; t->state = T_DEAD;
+    thread_t *w = t->join.wq;
+    if (w) { t->join.wq = w->next; rq_push(w); } else t->join.count++;
+    irq_restore(f);
+    return 0;
+}
+
 static void reap(void)
 {
     uint32_t f = irq_save();

@@ -41,6 +41,12 @@ thread_t *thread_self(void);
 thread_t *kthread_create(const char *name, kfn_t fn, void *arg, uint32_t prio, uint32_t kstack_pages, int detached);
 thread_t *uthread_create(const char *name, void (*entry)(void *), void *arg, uint32_t prio, uint32_t ustack_pages, int detached);
 uint32_t  thread_join(thread_t *t);        /* blocks; returns exit code; frees the thread */
+/* like thread_join; also returns how a faulting user thread died: fault[0..3] = kind (FK_*, 0 if none), address, status, pc */
+uint32_t  thread_join_info(thread_t *t, uint32_t fault[4]);
+/* Stops a user thread by id (it is READY or sleeping, never blocked in the kernel). Its exit code becomes THREAD_KILLED.
+ * 0 on success, -1 if there is no such live user thread. Callable from any kernel thread. */
+#define THREAD_KILLED 0xFFFFFFE0u
+int       thread_kill(uint32_t id);
 void      thread_exit(uint32_t code) __attribute__((noreturn));
 void      thread_yield(void);
 void      thread_sleep(uint32_t ms);

@@ -112,3 +112,34 @@ void vm_fb_type(uint32_t pa, uint32_t len, int wc)
         if ((l1[i] & 3u) == 2u) l1[i] = vm_section_desc(i << 20, wc ? VM_K_RW_WC : VM_K_RW);
     tlb_flush();
 }
+
+static uint32_t page_desc(uint32_t a)
+{
+    if (a >= pool_base && a < pool_base + (pool_pages << 12)) return l2_pool[(a - pool_base) >> 12];
+    if (a >= pa_of(__text_start) && a < pa_of(__kimg_end)) return l2_img[(a >> 12) & 255u];
+    return 0;
+}
+
+int vm_user_ok(uint32_t addr, uint32_t len, int write)
+{
+    if (!len) return 1;
+    uint32_t end = addr + len;
+    if (end < addr) return 0;                                   /* wraps the address space */
+    for (uint32_t a = addr & ~(PAGE_SIZE - 1u); a < end; a += PAGE_SIZE) {
+        uint32_t d = page_desc(a);
+        if (!(d & 2u)) return 0;                                /* not a small page: unmapped */
+        uint32_t ap = (d >> 4) & 3u, apx = (d >> 9) & 1u;
+        int rd = ap == 2u || (ap == 3u && !apx), wr = ap == 3u && !apx;
+        if (!(write ? wr : rd)) return 0;
+    }
+    return 1;
+}
+
+void vm_code_sync(void)
+{
+    __asm__ volatile("mcr p15, 0, %0, c7, c14, 0" :: "r"(0) : "memory");   /* clean + invalidate D-cache (same op as vm_init) */
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" :: "r"(0) : "memory");   /* drain write buffer */
+    __asm__ volatile("mcr p15, 0, %0, c7, c5, 0" :: "r"(0) : "memory");    /* invalidate I-cache */
+    __asm__ volatile("mcr p15, 0, %0, c7, c5, 6" :: "r"(0) : "memory");    /* flush branch target cache */
+    __asm__ volatile("mcr p15, 0, %0, c7, c5, 4" :: "r"(0) : "memory");    /* prefetch flush */
+}

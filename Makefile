@@ -19,15 +19,25 @@ all: $(B)/tessera.firm
 
 ARM9_SRC  := boot/arm9_start.S boot/arm9_vectors.S arm9/main.c arm9/irq.c arm9/timer.c arm9/i2c.c arm9/spi.c arm9/svc.c arm9/sdmmc.c \
              drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c
-KERNEL_SRC := kernel/ctx.S kernel/vm.c kernel/palloc.c kernel/sched.c kernel/irq.c kernel/syscall.c kernel/usys.c kernel/klog.c kernel/panic.c kernel/ktest.c kernel/pxi_hooks.c
+KERNEL_SRC := kernel/ctx.S kernel/vm.c kernel/palloc.c kernel/sched.c kernel/irq.c kernel/syscall.c kernel/usys.c kernel/app.c kernel/appout.c kernel/builtin.S shared/elf.c kernel/klog.c kernel/panic.c kernel/ktest.c kernel/pxi_hooks.c
 ARM11_SRC := boot/arm11_start.S boot/arm11_vectors.S arm11/main.c arm11/sdui.c shared/fat.c arm9/i2c.c arm9/spi.c arm11/gic.c arm11/timer.c arm11/kmon.c arm11/khw.c $(KERNEL_SRC) \
              drivers/fb.c drivers/pxi.c drivers/cache.c drivers/crt.c shared/ring.c shared/parse.c ui/text.c \
              arm11/home.c gfx/gfx.c gfx/ui.c gfx/home_view.c gfx/font_data.c
 
+# User apps (M6): position independent ELF, one translation unit each. build/apps/hello.elf is also embedded in the firm (kernel/builtin.S).
+APPCC := -std=c17 -Os -marm -mcpu=mpcore -mfloat-abi=soft -mno-unaligned-access -ffreestanding -fno-builtin -fno-stack-protector -fPIE -nostdlib \
+         -Wall -Wextra -Werror -Iapps
+APPS := $(B)/apps/hello.elf $(B)/apps/testapp.elf
+$(B)/apps/%.elf: apps/%.c apps/tessera.h apps/app.ld
+	@mkdir -p $(B)/apps
+	$(CC) $(APPCC) -c -o $(B)/apps/$*.o $<
+	$(PREFIX)ld -pie --no-dynamic-linker -z max-page-size=4096 --build-id=none -T apps/app.ld -o $@ $(B)/apps/$*.o
+apps: $(APPS)
+
 $(B)/arm9.elf: $(ARM9_SRC) arm9/arm9.ld $(HDRS)
 	$(CC) $(A9) -DTESSERA_ARM9 -Ishared -T arm9/arm9.ld -Wl,--gc-sections -o $@ $(ARM9_SRC)
 
-$(B)/arm11.elf: $(ARM11_SRC) arm11/arm11.ld arm11/sections.ld $(HDRS)
+$(B)/arm11.elf: $(ARM11_SRC) arm11/arm11.ld arm11/sections.ld $(HDRS) $(APPS)
 	$(CC) $(A11) -DTESSERA_ARM11 -Ishared -T arm11/arm11.ld -Wl,--gc-sections -o $@ $(ARM11_SRC)
 
 $(B)/%.bin: $(B)/%.elf
@@ -54,7 +64,7 @@ check: $(B)/tessera.firm
 # Kernel self-test on QEMU's ARM11 MPCore board (MMU permissions, preemption, syscalls). Needs qemu-system-arm.
 QEMU_SRC := boot/arm11_start.S boot/arm11_vectors.S arm11/qemu_main.c arm11/gic.c arm11/timer.c $(filter-out kernel/pxi_hooks.c,$(KERNEL_SRC)) \
             drivers/cache.c drivers/crt.c shared/parse.c ui/text.c drivers/fb.c gfx/gfx.c gfx/ui.c gfx/home_view.c gfx/font_data.c gfx/selftest.c
-$(B)/ktest.elf: $(QEMU_SRC) arm11/arm11_qemu.ld arm11/sections.ld $(HDRS)
+$(B)/ktest.elf: $(QEMU_SRC) arm11/arm11_qemu.ld arm11/sections.ld $(HDRS) $(APPS)
 	$(CC) $(A11) -DTESSERA_ARM11 -DTESSERA_QEMU -Ishared -Ikernel -T arm11/arm11_qemu.ld -Wl,--gc-sections -o $@ $(QEMU_SRC)
 
 qemu-test: $(B)/ktest.elf
@@ -65,6 +75,6 @@ qemu-test: $(B)/ktest.elf
 	@grep GFXHASH $(B)/ktest.log | tr -d '\r' | diff - $(B)/gfx_host.hash && echo 'gfx: ARM11 render matches host render'
 
 clean:
-	rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/gfx_test $(B)/gfx_asan $(B)/gfx_host.hash $(B)/ring_test $(B)/parse_test $(B)/fat_test $(B)/palloc_test $(B)/vmdesc_test $(B)/ktest.elf $(B)/ktest.log $(B)/test.img $(B)/test_exfat.img
+	rm -rf $(B)/apps; rm -f $(B)/*.elf $(B)/*.bin $(B)/*.firm $(B)/fb_test $(B)/gfx_test $(B)/gfx_asan $(B)/gfx_host.hash $(B)/ring_test $(B)/parse_test $(B)/fat_test $(B)/palloc_test $(B)/vmdesc_test $(B)/ktest.elf $(B)/ktest.log $(B)/test.img $(B)/test_exfat.img
 
-.PHONY: all check clean qemu-test
+.PHONY: all check clean qemu-test apps

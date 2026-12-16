@@ -1,5 +1,5 @@
 /* User-mode side of the system call interface. Convention: svc #0, syscall number in r7, arguments r0..r3, result in r0.
- * Pointer arguments are not accepted yet (no user copy routines), so every call takes scalars only. */
+ * Pointer arguments (SYS_WRITE) are checked with vm_user_ok before the kernel touches them. */
 #ifndef TESSERA_USYS_H
 #define TESSERA_USYS_H
 #include <stdint.h>
@@ -10,6 +10,8 @@
 #define SYS_TICKS  3u    /* -> ms since boot */
 #define SYS_PUTC   4u    /* r0 = char, appended to the kernel log */
 #define SYS_GETID  5u
+#define SYS_WRITE  6u    /* r0 = pointer, r1 = length: app output; the pointer is validated against the page tables (kernel/vm.c vm_user_ok) */
+#define SYS_KEYS   7u    /* -> pressed buttons mask */
 
 #define USER_TEXT __attribute__((section(".utext"), noinline, used))
 #define USER_DATA __attribute__((section(".udata"), used))

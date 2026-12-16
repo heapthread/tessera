@@ -8,6 +8,8 @@
 #include "usys.h"
 #include "../ui/text.h"
 #include "plat.h"
+#include "app.h"
+#include "elf.h"
 
 extern volatile uint32_t arm11_ms;
 extern uint32_t klog_head(void);
@@ -286,6 +288,101 @@ static void t_syscall_rate(void)
     finish(t != 0);
 }
 
+
+/* ---- M6: app loader tests (apps/testapp.c is embedded in the image, see kernel/builtin.S) ---- */
+extern const uint8_t builtin_testapp_start[], builtin_testapp_end[], builtin_hello_start[], builtin_hello_end[];
+
+static int mem_read(void *ctx, uint32_t off, void *dst, uint32_t len)
+{
+    const uint8_t *s = (const uint8_t *)ctx; uint8_t *d = dst;
+    for (uint32_t i = 0; i < len; i++) d[i] = s[off + i];
+    return 0;
+}
+static app_result_t ares;
+static int run_mem(const uint8_t *a, const uint8_t *b, uint32_t arg)
+{
+    app_src_t src = { mem_read, (void *)(uintptr_t)a, (uint32_t)(b - a) };
+    return app_run("kt_app", &src, arg, &ares, 0);
+}
+static void stopper(void *arg) { (void)arg; thread_sleep(60); app_stop(); }
+static uint8_t elfcopy[16384] __attribute__((aligned(4)));
+
+static void t_apps(void)
+{
+    uint32_t free0 = pa_free_count();
+    const uint8_t *ta = builtin_testapp_start, *tb = builtin_testapp_end;
+
+    begin("APP RELOCATION + EXIT CODE");              /* function pointer through a relocated table returns 42 */
+    int rc = run_mem(ta, tb, 5);
+    scat(cur_t->info, sizeof cur_t->info, "EXIT "); scatu(cur_t->info, sizeof cur_t->info, ares.exit_code); scat(cur_t->info, sizeof cur_t->info, " SPAN "); scatu(cur_t->info, sizeof cur_t->info, ares.span >> 10); scat(cur_t->info, sizeof cur_t->info, "K");
+    finish(rc == 0 && ares.result == APP_R_OK && ares.exit_code == 42);
+
+    begin("APP USER POINTER CHECKS");
+    rc = run_mem(ta, tb, 0);
+    scat(cur_t->info, sizeof cur_t->info, "MASK "); scath(cur_t->info, sizeof cur_t->info, ares.exit_code, 2);
+    { char l[2][20]; uint32_t n = app_out_lines(&l[0][0], 2, 20); if (n < 1 || l[0][0] != 'o' || l[0][1] != 'k' || l[0][2]) ares.exit_code = 0; }   /* the valid write reached the output */
+    finish(rc == 0 && ares.exit_code == 0x7F);
+
+    begin("APP FAULTS ARE CONTAINED");               /* write text, write rodata, NULL read, call kernel: each kills only the app */
+    {
+        static const uint8_t mode[4] = { 1, 2, 6, 7 };
+        int ok = 1; uint32_t bits = 0;
+        for (uint32_t i = 0; i < 4; i++) {
+            run_mem(ta, tb, mode[i]);
+            int good = ares.result == APP_R_FAULT && (ares.fault_kind == FK_DABT || ares.fault_kind == FK_PABT) && (mode[i] == 7 || (ares.fault_status & 0xFu) == FSR_PERM_PAGE);
+            if (good) bits |= 1u << i; else ok = 0;
+        }
+        scat(cur_t->info, sizeof cur_t->info, "OK MASK "); scath(cur_t->info, sizeof cur_t->info, bits, 1);
+        finish(ok);
+    }
+
+    begin("APP STOP (KILL) AND SLEEP");
+    {
+        thread_t *stp = kthread_create("stopper", stopper, 0, 6, 2, 0);
+        uint32_t t0 = arm11_ms;
+        run_mem(ta, tb, 3);                         /* spins forever until app_stop() */
+        uint32_t ms = arm11_ms - t0;
+        int killed = ares.result == APP_R_KILLED;
+        if (stp) thread_join(stp);
+        run_mem(ta, tb, 4);
+        scat(cur_t->info, sizeof cur_t->info, "KILLED AFTER "); scatu(cur_t->info, sizeof cur_t->info, ms); scat(cur_t->info, sizeof cur_t->info, " MS");
+        finish(killed && ms >= 55 && ms < 400 && ares.result == APP_R_OK && ares.exit_code == 7);
+    }
+
+    begin("APP REJECTS BAD ELF FILES");
+    {
+        uint32_t n = (uint32_t)(tb - ta); int ok = 1, k = 0;
+        if (n > sizeof elfcopy) { finish(0); }
+        else {
+            static const struct { uint32_t off, val; uint32_t sz; int err; } mut[] = {
+                { 0, 0, 1, ELF_E_MAGIC }, { 16, 2, 2, ELF_E_TYPE }, { 18, 3, 2, ELF_E_MACHINE }, { 36, 0x05000400u, 4, ELF_E_MACHINE },
+                { 24, 0x1001u, 4, ELF_E_ENTRY },
+            };
+            for (uint32_t m = 0; m < sizeof mut / sizeof mut[0]; m++) {
+                for (uint32_t i = 0; i < n; i++) elfcopy[i] = ta[i];
+                for (uint32_t b = 0; b < mut[m].sz; b++) elfcopy[mut[m].off + b] = (uint8_t)(mut[m].val >> (8 * b));
+                app_src_t src = { mem_read, elfcopy, n };
+                int r = app_run("bad", &src, 0, &ares, 0);
+                if (r == 0 || ares.result != APP_R_LOADERR || ares.elf_err != mut[m].err) ok = 0; else k++;
+            }
+            app_src_t trunc = { mem_read, elfcopy, 40 };                      /* too short to be an ELF */
+            if (app_run("bad", &trunc, 0, &ares, 0) == 0 || ares.result != APP_R_LOADERR) ok = 0; else k++;
+            scatu(cur_t->info, sizeof cur_t->info, (uint32_t)k); scat(cur_t->info, sizeof cur_t->info, " BAD FILES REFUSED");
+            finish(ok);
+        }
+    }
+
+    begin("APP HELLO (BUILT-IN) + NO LEAK");
+    {
+        rc = run_mem(builtin_hello_start, builtin_hello_end, 0);
+        char l[8][40]; uint32_t n = app_out_lines(&l[0][0], 8, 40), found = 0;
+        for (uint32_t i = 0; i < n; i++) { const char *p = l[i]; if (p[0] == '4' && p[1] == '2' && p[2] == ' ' && p[3] == '=' && p[4] == ' ' && p[5] == '4' && p[6] == '2' && p[7] == ' ' && p[8] == 'o' && p[9] == 'k') found = 1; }
+        uint32_t leaked = free0 - pa_free_count();
+        scat(cur_t->info, sizeof cur_t->info, "LINES "); scatu(cur_t->info, sizeof cur_t->info, n); scat(cur_t->info, sizeof cur_t->info, " PAGES LEAKED "); scatu(cur_t->info, sizeof cur_t->info, leaked);
+        finish(rc == 0 && ares.exit_code == 0 && found && leaked == 0);
+    }
+}
+
 void ktest_thread(void *arg)
 {
     (void)arg;
@@ -304,6 +401,7 @@ void ktest_thread(void *arg)
     t_prodcons();
     t_switch();
     t_syscall_rate();
+    t_apps();
     begin("PXI UNDER PREEMPTION");
     { char inf[30]; inf[0] = 0; int r = ktest_hw(inf); uint32_t i = 0; while (inf[i] && i < 29) { cur_t->info[i] = inf[i]; i++; } cur_t->info[i] = 0; finish(r); }
     klog("KTEST: DONE pass="); { char b[12]; fmt_u32(b, npass); klog(b); klog(" fail="); fmt_u32(b, nfail); klog(b); klog("\n"); }

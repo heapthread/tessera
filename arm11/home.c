@@ -1,6 +1,9 @@
 /* M5: home screen runner. Double-buffered drawing on both screens (VRAM spare buffers), live diagnostics, menu by D-pad. */
 #include <stdint.h>
 #include "home.h"
+#ifndef BUILD_ID
+#define BUILD_ID "unknown"
+#endif
 #include "kmon.h"
 #include "hw/lcd.h"
 #include "hw/hid.h"
@@ -86,6 +89,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
 
     home_t h = { 0 }, shown;
     h.mode_top = gt.mode; h.mode_bot = gb.mode;
+    h.build = BUILD_ID;
     h.fastmem = fastmem;
     h.dcache = vm_dcache_on();
     h.fb_addr[0] = (uint32_t)(uintptr_t)ft.base; h.fb_addr[1] = (uint32_t)(uintptr_t)fbt.base;
@@ -100,7 +104,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline;
     home_t shown_b = h;
     int full_n = 1, full_b = 1, bench_pending = 0, quit = 0;
-    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
+    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, missed = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
     uint32_t pt[GFX_PROF_N + 3], pb[GFX_PROF_N + 3], wt[GFX_PROF_N + 3] = { 0 }, wb[GFX_PROF_N + 3] = { 0 };
@@ -110,7 +114,15 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         if (last_t0) {                                              /* frame interval statistics (60 Hz = 16.7 ms) */
             uint32_t iv = t0 - last_t0;
             if (iv > w_max) { w_max = iv; wf_d = lv_draw; wf_b = lv_bot; wf_p = lv_pres; }   /* components of the frame that just ended */
-            if (iv >= 19u) { late++; if (lv_draw + lv_bot >= 14u) late_heavy++; }
+            if (iv >= 19u) {
+                if (iv >= 25u) missed++;
+                late++; if (lv_draw + lv_bot >= 14u) late_heavy++;
+                uint32_t mx = lv_wait; int c = 0;                    /* dominant measured part of the frame that just ended */
+                if (lv_draw > mx) { mx = lv_draw; c = 1; }
+                if (lv_bot > mx) { mx = lv_bot; c = 2; }
+                if (lv_pres > mx) { mx = lv_pres; c = 3; }
+                h.lc[mx < 5u ? 4 : c]++;
+            }
         }
         last_t0 = t0;
         if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; h.wf_draw = wf_d; h.wf_bot = wf_b; h.wf_pres = wf_p; w_max = 0;
@@ -123,7 +135,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) {      /* slowly changing numbers are sampled twice a second so they do not dirty the screen every frame */
             slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
             h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
-            h.late = late; h.late_heavy = late_heavy; h.vsync = gt.method; h.vsync_bot = gb.method;
+            h.missed = missed; h.late = late; h.late_heavy = late_heavy; h.vsync = gt.method; h.vsync_bot = gb.method;
             h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline; h.fallbacks_top = gt.fallbacks; h.fallbacks_bot = gb.fallbacks;
         }
         if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); full_b = 1; full_n = 1; }
@@ -211,6 +223,11 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                     break;
                 case HOME_ITEM_FASTTEXT: gfx_opt_fasttext = !gfx_opt_fasttext; full_b = 1; full_n = 1; break;
                 case HOME_ITEM_SETTLE2: gfx_opt_settle2 = !gfx_opt_settle2; full_b = 1; full_n = 1; break;
+                case HOME_ITEM_RESET:
+                    late = 0; missed = 0; h.missed = 0; late_heavy = 0; w_max = 0; gt.fallbacks = 0; gb.fallbacks = 0;
+                    for (int q = 0; q < 5; q++) h.lc[q] = 0;
+                    h.late = 0; h.late_heavy = 0; full_b = 1; full_n = 1;
+                    break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
                 }
             }

@@ -4,7 +4,7 @@
 #include "ui.h"
 
 enum { HOME_PAGE_MENU = 0, HOME_PAGE_GFX = 1, HOME_PAGE_ABOUT = 2 };
-enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_FASTTEXT, HOME_ITEM_SETTLE2, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
+enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_FASTTEXT, HOME_ITEM_SETTLE2, HOME_ITEM_RESET, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
 
 #define HOME_BENCH_N 7
 #define HOME_PF_N (GFX_PROF_N + 3)
@@ -17,6 +17,9 @@ typedef struct {
     uint32_t vmax, vline;                  /* top screen VCount maximum and V interrupt timing register, diagnostics */
     int vsync_bot, probe_top, probe_bot;   /* diagnostics, see gfx.c probe codes */
     uint32_t fallbacks_top, fallbacks_bot, late_heavy;   /* late_heavy: late frames in which draw+bottom took 14 ms or more */
+    uint32_t missed;                       /* frames whose interval was >= 25 ms: a real dropped refresh (late counts 19+ ms, which is partly timer jitter) */
+    uint32_t lc[5];                        /* late frames by dominant cause: begin wait, top draw, bottom draw, present, other (time outside the measured parts) */
+    const char *build;                     /* build id shown on screen, 0 in tests */
     uint32_t wf_draw, wf_bot, wf_pres;     /* components of the worst frame of the last 2 s */
     int nbuf_top;                          /* 2 = double, 3 = triple buffering of the top screen */
     int fastmem;                           /* framebuffers mapped write-combining */

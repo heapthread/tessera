@@ -1,6 +1,6 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: off", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: off", "Reset counters", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
@@ -40,7 +40,7 @@ void home_draw_top(gfx_t *g, const home_t *h)
     char b[48], u[16];
     ui_background(g);
     fmt_uptime(u, sizeof u, h->sec);
-    b[0] = 0; ui_cat(b, sizeof b, "M5 GRAPHICS  UP "); ui_cat(b, sizeof b, u);
+    b[0] = 0; ui_cat(b, sizeof b, h->build ? "M5 " : "M5 GRAPHICS  UP "); if (h->build) { ui_cat(b, sizeof b, h->build); ui_cat(b, sizeof b, "  UP "); } ui_cat(b, sizeof b, u);
     ui_titlebar(g, h->page == HOME_PAGE_GFX ? "Graphics test" : h->page == HOME_PAGE_ABOUT ? "About" : "Tessera", b);
 
     if (h->page == HOME_PAGE_GFX) {
@@ -168,19 +168,24 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         ui_cat(b, sizeof b, " SYNC "); ui_cat(b, sizeof b, syn[h->vsync_bot & 3]); ui_cat(b, sizeof b, " ("); ui_catu(b, sizeof b, (uint32_t)h->probe_bot); ui_cat(b, sizeof b, ")");
         gfx_text(g, SM, 12, 65, t->dim, b);
         gfx_text(g, NM, 12, 84, t->text, "Frame statistics");
-        b[0] = 0; ui_cat(b, sizeof b, "LATE "); ui_catu(b, sizeof b, h->late); ui_cat(b, sizeof b, " (HEAVY "); ui_catu(b, sizeof b, h->late_heavy);
-        ui_cat(b, sizeof b, ")  FALLBACK "); ui_catu(b, sizeof b, h->fallbacks_top); ui_cat(b, sizeof b, "/"); ui_catu(b, sizeof b, h->fallbacks_bot);
+        b[0] = 0; ui_cat(b, sizeof b, "LATE "); ui_catu(b, sizeof b, h->late); ui_cat(b, sizeof b, " MISSED "); ui_catu(b, sizeof b, h->missed); ui_cat(b, sizeof b, " HEAVY "); ui_catu(b, sizeof b, h->late_heavy);
+        ui_cat(b, sizeof b, " FB "); ui_catu(b, sizeof b, h->fallbacks_top); ui_cat(b, sizeof b, "/"); ui_catu(b, sizeof b, h->fallbacks_bot);
         gfx_text(g, SM, 12, 102, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "WORST "); ui_catu(b, sizeof b, h->worst_ms); ui_cat(b, sizeof b, " MS = DRAW "); ui_catu(b, sizeof b, h->wf_draw);
         ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->wf_bot); ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->wf_pres);
         gfx_text(g, SM, 12, 115, t->dim, b);
+        b[0] = 0; ui_cat(b, sizeof b, "LATE BY WAIT "); ui_catu(b, sizeof b, h->lc[0]); ui_cat(b, sizeof b, " TOP "); ui_catu(b, sizeof b, h->lc[1]); ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->lc[2]);
+        ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->lc[3]); ui_cat(b, sizeof b, " OTHER "); ui_catu(b, sizeof b, h->lc[4]);
+        gfx_text(g, SM, 12, 128, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "FRONT "); ui_cath(b, sizeof b, h->fb_addr[0]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[1]);
         gfx_text(g, SM, 12, 138, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "VCOUNT MAX "); ui_catu(b, sizeof b, h->vmax); ui_cat(b, sizeof b, "  VIRQ LINE "); ui_catu(b, sizeof b, h->vline);
         gfx_text(g, SM, 12, 151, t->dim, b);
         prof_line(g, 12, 168, "BOT", h->pf_b);
         prof_line(g, 12, 194, "TOP", h->pf_t);
-        gfx_text(g, SM, 12, 222, t->dim, "Sync 40 vcount ok, 10 bit4 ok");
+        b[0] = 0; ui_cat(b, sizeof b, "BUILD "); ui_cat(b, sizeof b, h->build ? h->build : "-"); ui_cat(b, sizeof b, "   FAST TEXT "); ui_cat(b, sizeof b, gfx_opt_fasttext ? "ON" : "OFF");
+        ui_cat(b, sizeof b, "  SETTLE "); ui_cat(b, sizeof b, gfx_opt_settle2 ? "NEW" : "OLD");
+        gfx_text(g, SM, 12, 222, t->dim, b);
         return;
     }
     ui_titlebar(g, "Home", "A: open");
@@ -287,8 +292,9 @@ int home_dirty_bottom(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
         return 0;
     }
     if (c->page == HOME_PAGE_ABOUT) {
-        if (p->late != c->late || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
-            { o[0] = (gfx_rect_t){ 0, 82, 320, 48 }; return 1; }
+        if (p->late != c->late || p->missed != c->missed || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
+            { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
+        for (int i = 0; i < 5; i++) if (p->lc[i] != c->lc[i]) { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
         for (int i = 0; i < HOME_PF_N; i++) if (p->pf_b[i] != c->pf_b[i] || p->pf_t[i] != c->pf_t[i]) { o[0] = (gfx_rect_t){ 0, 164, 320, 54 }; return 1; }
         return 0;
     }

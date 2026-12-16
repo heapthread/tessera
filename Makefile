@@ -8,7 +8,8 @@ B := build
 COMMON := -std=c17 -Os -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
           -nostdlib -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -Iinclude
 A9  := -mcpu=arm946e-s -marm $(COMMON)
-A11 := -mcpu=mpcore -marm -mfloat-abi=soft -mno-unaligned-access $(COMMON)
+BUILD_ID := $(shell git rev-parse --short HEAD 2>/dev/null || echo nogit)$(shell git diff --quiet 2>/dev/null || echo +)
+A11 := -mcpu=mpcore -marm -mfloat-abi=soft -mno-unaligned-access $(COMMON) -DBUILD_ID='"$(BUILD_ID)"'
 
 HDRS := $(wildcard include/*.h include/hw/*.h kernel/*.h shared/*.h ui/*.h gfx/*.h arm9/*.h arm11/*.h)
 ARM9_ADDR  := 0x08000000

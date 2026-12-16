@@ -223,7 +223,8 @@ static void settle(gfx_t *g)
 void gfx_sync(gfx_t *g)
 {
     if (!g->hwflip) return;
-    for (settle(g); g->pend >= 0; settle(g)) gfx_sleep_ms(1);
+    for (settle(g); g->pend >= 0; settle(g))
+        if (g->method != 3) gfx_sleep_ms(1);              /* VCount: poll without sleeping so a wrap is seen within microseconds, not a 1-2 ms tick */
 }
 
 void gfx_set_hwflip(gfx_t *g, int allow_hwflip)

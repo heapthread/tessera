@@ -56,6 +56,9 @@ uint32_t *sched_switch_c(uint32_t *sp) { cur->sp = sp; return pick(cur); }
 /* ---- timer tick (IRQ context) ---- */
 void sched_tick(void)
 {
+    if (arm11_ms == 1) dbg_mark(11);
+    if (arm11_ms == 100) dbg_mark(12);
+    if (arm11_ms == 1000) dbg_mark(13);
     if (!started) return;
     cur->cpu_ticks++;
     for (uint32_t i = 0; i < MAX_THREADS; i++) {
@@ -76,6 +79,8 @@ void sched_tick(void)
 uint32_t *sched_irq(uint32_t *sp)
 {
     extern void irq_dispatch(void);
+    static int first_irq;
+    if (!first_irq) { first_irq = 1; dbg_mark(10); }
     irq_dispatch();
     if (started && need_resched) { cur->sp = sp; return pick(cur); }
     return sp;

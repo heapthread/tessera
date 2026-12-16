@@ -29,6 +29,15 @@ static int have_top;
 #include "kmon.h"
 
 volatile int pxi_link_up;
+
+/* Progress bar on the top screen, bottom row: square n lit = stage n reached (0 fb, 1 pool test, 2 MMU on, 3 GIC, 4 timer, 5 PXI hw,
+ * 6 sched init, 7 threads created, 8 IRQs on, 9 first thread runs, 10 first IRQ taken, 11 tick 1 ms, 12 tick 100 ms, 13 tick 1 s,
+ * 14 app thread, 15 PXI attached). Plain pixel writes, no dependency on the scheduler. */
+void dbg_mark(uint32_t n)
+{
+    if (!have_top) return;
+    fb_rect(&top, 8 + 14 * n, 226, 10, 10, 0x20FF20);
+}
 uint32_t kinfo_pool_base;
 
 /* Kernel panic: red top screen with what we know, PXI sync byte tells the ARM9 side. Never returns. */
@@ -240,6 +249,7 @@ static void hex2(char *d, uint32_t v) { char h[9]; fmt_hex32(h, v); d[0] = h[6];
 static void app_main(void *arg)
 {
     (void)arg;
+    dbg_mark(14);
     int have_bot = bot.base != 0;
     if (have_top) text_draw(&top, 8, 6, 3, 0xFFFFFF, "TESSERA M2");
     line(40, "PXI: ", "WAITING FOR ARM9", 0xFFFF00);
@@ -269,6 +279,7 @@ static void app_main(void *arg)
         rc = call(PXI_SVC_HID, HID_CMD_BUTTONS, 0, &rep, 200);
         if (rc == PXI_OK) k0 |= rep.args[0];
         pxi_link_up = 1;
+        dbg_mark(15);
         if (!(k0 & KEY_SELECT) && have_top && have_bot) {
             kmon_run(&top, &bot);                    /* M4: kernel monitor + self-test results; START continues to the SD browser */
             sdui_run(&top, &bot);
@@ -469,6 +480,7 @@ static void app_main(void *arg)
 static void hb_thread(void *arg)
 {
     (void)arg;
+    dbg_mark(9);
     for (;;) {
         char t[32], b[12]; t[0] = 0;
         cat(t, sizeof t, "HB "); fmt_u32(b, arm11_ms >> 8); cat(t, sizeof t, b);
@@ -493,6 +505,7 @@ void arm11_main(void)
         fb_rect(&bot, 0, 0, 2, bot.height, 0xFFFFFF); fb_rect(&bot, bot.width - 2, 0, 2, bot.height, 0xFFFFFF);
     }
 
+    dbg_mark(0);
     /* Hold B while booting: D-cache stays off (safe mode). Default: D-cache on, pool memory cached. */
     int dcache = !(hid_pressed(HID_PAD) & KEY_B);
 
@@ -529,17 +542,25 @@ void arm11_main(void)
         .so_base = PLAT_SO_BASE, .so_end = PLAT_SO_END,
         .pool_base = pool_base, .pool_pages = PLAT_POOL_PAGES,
     };
+    dbg_mark(1);
     vm_init(&plat, dcache);
+    dbg_mark(2);
     gic_init();
+    dbg_mark(3);
     arm11_timer_init();
+    dbg_mark(4);
     pxi_hw_init();
+    dbg_mark(5);
     pa_init(pool_base, PLAT_POOL_PAGES);
     sched_init();
+    dbg_mark(6);
     kthread_create("app", app_main, 0, PRIO_NORMAL, 8, 1);        /* 32 KiB stack */
     kthread_create("hb", hb_thread, 0, 6, 2, 1);
     kthread_create("ktest", ktest_thread, 0, 5, 4, 1);
+    dbg_mark(7);
     sched_start();
     __asm__ volatile("cpsie i");
+    dbg_mark(8);
     thread_yield();
     sched_idle_loop();
 }

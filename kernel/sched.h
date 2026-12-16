@@ -75,5 +75,6 @@ static inline void irq_restore(uint32_t f)
 /* implemented by the platform */
 void kpanic(const char *why, uint32_t a, uint32_t b, uint32_t c, const char *thread) __attribute__((noreturn));
 void klog(const char *s);
+void dbg_mark(uint32_t n);
 
 #endif

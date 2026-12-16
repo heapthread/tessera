@@ -15,3 +15,6 @@ void klog_putc(char c)
 void klog(const char *s) { while (*s) klog_putc(*s++); }
 uint32_t klog_head(void) { return head; }
 char klog_at(uint32_t i) { return ring[i & (KLOG_SIZE - 1u)]; }
+
+/* Boot progress marker: a coloured square per stage on the top screen (platform provides it; no-op elsewhere). Safe from any context. */
+__attribute__((weak)) void dbg_mark(uint32_t n) { (void)n; }

@@ -28,12 +28,14 @@ typedef struct gfx {
     int hwflip;                /* 1: present() flips PDC registers; 0: present() copies to the front buffer */
     volatile uint32_t *pdc;    /* PDC register block (NULL on the host) */
     int is_top;
-    int method;                /* how flips are confirmed: 0 timed (18 ms), 1 PDC bit 4 (displayed buffer), 2 VBlank flag; see gfx.c */
+    int method;                /* how flips are confirmed: 0 timed (18 ms), 1 PDC bit 4 (displayed buffer), 3 VCount wrap; see gfx.c */
+    uint32_t vc_last, vmax, vline;   /* VCount bookkeeping; vmax / vline (V interrupt timing) are diagnostics */
     int probe_code;            /* result of the probe (gfx.c), for diagnostics */
     uint32_t fallbacks;        /* times a polled indicator stopped working and timing took over */
     int mirror_b;              /* top screen: also program the right-eye (B) slots */
     uint32_t pend_ready;       /* gfx_ms() value from which the pending flip counts as applied */
     uint32_t frames;
+    int use_bg; uint32_t text_bg;   /* gfx_text_bg(): text is blended against this colour instead of reading the screen (fast; only valid on flat backgrounds) */
     const char *mode;          /* "HW FLIP", "COPY" or "SINGLE" for on-screen diagnostics */
 } gfx_t;
 
@@ -55,7 +57,7 @@ void gfx_set_hwflip(gfx_t *g, int allow_hwflip);
 void gfx_begin(gfx_t *g);
 extern int gfx_vsync_allowed;   /* default 1: gfx_init_double probes the VBlank flag; set 0 before init to stay timed */
 extern void (*gfx_pdc_write_hook)(volatile uint32_t *regs, uint32_t off, uint32_t val);   /* tests only */
-void gfx_set_vsync(gfx_t *g, int on);   /* on: probe bit 4 / the VBlank flag and use whichever behaves; off: timed */
+void gfx_set_vsync(gfx_t *g, int on);   /* on: probe the VCount wrap / bit 4 and use whichever behaves; off: timed */
 /* Waits until the last flip has been applied, so gfx_front_fb() is exact. */
 void gfx_sync(gfx_t *g);
 /* Makes the drawn frame visible. */
@@ -107,6 +109,11 @@ uint32_t gfx_mix(uint32_t c0, uint32_t c1, uint32_t a);                         
 void gfx_blit_argb(gfx_t *g, int32_t x, int32_t y, const uint32_t *src, int32_t w, int32_t h);
 /* 1-bit mask (row-major, MSB first, rows padded to bytes) drawn in one colour: icons. */
 void gfx_blit_mask1(gfx_t *g, int32_t x, int32_t y, const uint8_t *bits, int32_t w, int32_t h, uint32_t rgb);
+
+/* Antialiased text normally reads each edge pixel back from the screen (slow on VRAM). On a flat background tell gfx the colour and
+ * it blends against that instead and never reads. gfx_text_bg_off() returns to read-back. */
+void gfx_text_bg(gfx_t *g, uint32_t rgb);
+void gfx_text_bg_off(gfx_t *g);
 
 /* --- text ----------------------------------------------------------------------------------------------------- */
 /* (x,y) is the top-left of the line box. Returns the x after the last glyph. Characters outside ASCII 32..126 show '?'. */

@@ -65,3 +65,11 @@ Host test writes `build/gfx_*.ppm` screenshots of every home page and both theme
 
 ## Not done / later
 Touch widgets (needs the codec started, M2 code owns that for now), icons/images from SD, partial-redraw helpers, VFP (not used).
+
+## Round 5: regression fix (d7088c6 was slower than bedd25b)
+- Cause: with triple buffering `gfx_dmg_collect` returned the same animated rect once per missed frame (up to 3 identical rects), so
+  the logo and list rows were drawn 3x. `merge_rects` now drops contained rects and merges overlapping ones.
+- Text on flat panels no longer reads VRAM back: `gfx_text_bg(g, rgb)` blends against a known colour (uncached VRAM reads are slow).
+- Removed the VBlank-flag method and the PDC 0x74 unmask (it never worked on hardware and poked a register for nothing).
+- New optional sync: VCount (PDC 0x54) wrap detection. Read-only, probe-verified (needs 2 wraps 12..22 ms apart), 60 ms watchdog falls
+  back to the 18 ms timed wait. About shows method, probe code (40 vcount ok, 10 bit4 ok, 4112 style = both failed), VCOUNT MAX and VIRQ LINE.

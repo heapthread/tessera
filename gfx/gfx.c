@@ -3,7 +3,8 @@
 
 #define PDC_B_ADDR1 0x94u   /* 3dbrew GPU/External_Registers: framebuffer B first/second address (top screen right eye) */
 #define PDC_B_ADDR2 0x98u
-#define PDC_VBLANK  (1u << 17)   /* 3dbrew GPU/External_Registers, PDC 0x78: bit 17 = VBlank status, write 1 to acknowledge (bit 0 = select) */
+#define PDC_VCOUNT  0x54u        /* 3dbrew: vertical beam position counter (read only here) */
+#define PDC_VIRQ    0x40u        /* 3dbrew: V interrupt timing (read for diagnostics only) */
 
 int gfx_vsync_allowed = 1;
 void (*gfx_pdc_write_hook)(volatile uint32_t *regs, uint32_t off, uint32_t val);   /* host test: models write-1-to-clear */
@@ -115,12 +116,13 @@ void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is
     if (hw && gfx_vsync_allowed) gfx_set_vsync(g, 1);
 }
 
-/* Two ways to learn that a flip has really happened (both documented on 3dbrew GPU/External_Registers, PDC 0x78; neither enables an interrupt):
- *   method 1: bit 4 = "currently displaying framebuffer": after writing select = n it must become n at the next vblank;
- *   method 2: bit 17 = VBlank IRQ status (write 1 to acknowledge); the status may only latch if PDC control 0x74 bit 9 (VBlank IRQ mask) is clear.
- * Each is verified with a harmless test flip (both slots point at the picture that is on screen) before it is trusted; otherwise timing is used.
- * probe_code: 0 not probed, 10 method 1 ok, 11..13 method 1 failed (11 bit4 != current slot, 12 no change after flip, 13 no change on flip back),
- * 20 method 2 ok, 21..23 method 2 failed (21 ack does not clear, 22 never set, 23 period implausible), 30 probing disabled. */
+/* Ways to learn that a flip has really happened (3dbrew GPU/External_Registers; read-only polling, no interrupt, no register configuration):
+ *   method 3: PDC VCount (0x54), the vertical beam counter. It counts up once per refresh and wraps; a wrap seen after the flip request
+ *             means the vblank at the end of the cycle has passed, so the old buffer is no longer scanned out;
+ *   method 1: PDC 0x78 bit 4 "currently displaying framebuffer" follows `select` at the next vblank.
+ * Each is verified before it is trusted; otherwise flips are confirmed by timing (18 ms).
+ * probe_code: 40 method 3 ok; 10 method 1 ok; otherwise <v><b>: v = 41 counter constant, 42 never wrapped, 43 period not 12..22 ms,
+ * b = 11 bit4 != current slot, 12 no change after flip, 13 no change on flip back (e.g. 4112); 30 = probing off. */
 static int bit4(const gfx_t *g) { return (int)((g->pdc[PDC_FB_SELECT / 4] >> 4) & 1u); }
 
 static int wait_bit4(const gfx_t *g, int want, uint32_t *at)
@@ -151,23 +153,24 @@ static int probe_bit4(gfx_t *g)
     return 10;
 }
 
-static int probe_flag(gfx_t *g)
+static int probe_vcount(gfx_t *g)
 {
     volatile uint32_t *p = g->pdc;
-    uint32_t t[2];
-    p[0x74 / 4] &= ~(1u << 9);                                  /* unmask the VBlank status latch (read-modify-write; GIC line stays disabled) */
-    for (int k = 0; k < 2; k++) {
-        pdc_write(p, PDC_FB_SELECT, (uint32_t)g->slot | PDC_VBLANK);
-        if (p[PDC_FB_SELECT / 4] & PDC_VBLANK) return 21;        /* acknowledging does not clear it */
-        uint32_t t0 = gfx_ms();
-        while ((p[PDC_FB_SELECT / 4] & PDC_VBLANK) == 0) {
-            if ((uint32_t)(gfx_ms() - t0) > 45u) return 22;
-            gfx_sleep_ms(0);
-        }
-        t[k] = gfx_ms();
+    uint32_t t0 = gfx_ms(), last = p[PDC_VCOUNT / 4] & 0xFFFFu, vmax = last, wraps = 0, tw[2] = { 0, 0 }, changes = 0;
+    while ((uint32_t)(gfx_ms() - t0) < 70u && wraps < 2) {
+        uint32_t v = p[PDC_VCOUNT / 4] & 0xFFFFu;
+        if (v != last) changes++;
+        if (v < last) { tw[wraps++] = gfx_ms(); }
+        if (v > vmax) vmax = v;
+        last = v;
+        gfx_sleep_ms(0);
     }
-    uint32_t d = t[1] - t[0];
-    return d >= 12u && d <= 22u ? 20 : 23;
+    g->vmax = vmax;
+    g->vline = p[PDC_VIRQ / 4] & 0xFFFFu;
+    if (changes < 4) return 41;
+    if (wraps < 2) return 42;
+    uint32_t d = tw[1] - tw[0];
+    return d >= 12u && d <= 22u ? 40 : 43;
 }
 
 void gfx_set_vsync(gfx_t *g, int on)
@@ -175,22 +178,27 @@ void gfx_set_vsync(gfx_t *g, int on)
     gfx_sync(g);
     g->method = 0;
     if (!(on && g->hwflip && g->pdc)) { g->probe_code = 30; return; }
-    int c = probe_bit4(g);
-    if (c == 10) { g->method = 1; g->probe_code = c; return; }
-    int c2 = probe_flag(g);
-    g->probe_code = c2 == 20 ? 20 : c * 100 + c2;                 /* e.g. 1222: method 1 failed with 12, method 2 with 22 */
-    if (c2 == 20) g->method = 2;
+    int cv = probe_vcount(g);
+    if (cv == 40) { g->method = 3; g->probe_code = 40; return; }
+    int cb = probe_bit4(g);
+    if (cb == 10) { g->method = 1; g->probe_code = 10; return; }
+    g->probe_code = cv * 100 + cb;
 }
 
-/* A pending flip has been applied once the LCD has passed a vblank after our register write. Both methods mean the old front
+/* A pending flip has been applied once the LCD has passed a vblank after our register write. All methods mean the old front
  * buffer is no longer being read; the timed fallback assumes one refresh plus margin. */
 static void settle(gfx_t *g)
 {
     if (g->pend < 0) return;
     int done;
-    if (g->method) {
-        done = g->method == 1 ? bit4(g) == (g->slot ^ 1) : (g->pdc[PDC_FB_SELECT / 4] & PDC_VBLANK) != 0;
-        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }   /* indicator stopped working: timing */
+    if (g->method == 3) {
+        uint32_t v = g->pdc[PDC_VCOUNT / 4] & 0xFFFFu;
+        done = v < g->vc_last;                           /* the counter wrapped since the request */
+        g->vc_last = v;
+        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }
+    } else if (g->method == 1) {
+        done = bit4(g) == (g->slot ^ 1);
+        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }
     } else done = (int32_t)(gfx_ms() - g->pend_ready) >= 0;
     if (done) { g->disp = g->pend; g->slot ^= 1; g->pend = -1; }
 }
@@ -269,9 +277,9 @@ void gfx_present(gfx_t *g)
     pdc_write(p, back ? PDC_FB_A_ADDR2 : PDC_FB_A_ADDR1, addr);
     if (g->mirror_b) pdc_write(p, back ? PDC_B_ADDR2 : PDC_B_ADDR1, addr);
     drain();
-    /* select takes effect at the next vertical blank; the same write acknowledges the VBlank flag, so the next time it is set
-     * a blank has certainly happened after the flip request */
-    pdc_write(p, PDC_FB_SELECT, (uint32_t)back | (g->method == 2 ? PDC_VBLANK : 0u));
+    /* select takes effect at the next vertical blank */
+    pdc_write(p, PDC_FB_SELECT, (uint32_t)back);
+    g->vc_last = p[PDC_VCOUNT / 4] & 0xFFFFu;
     g->pend = g->di;
     g->pend_ready = gfx_ms() + 18u;                   /* timed fallback: one refresh (16.7 ms) plus a millisecond of timer granularity */
 }
@@ -285,6 +293,30 @@ fb_t gfx_front_fb(const gfx_t *g)
 
 /* ---- damage tracking ---- */
 void gfx_dmg_init(gfx_dmg_t *d, int32_t w, int32_t h) { *d = (gfx_dmg_t){ 0 }; d->full_w = w; d->full_h = h; }
+
+static int64_t rarea(const gfx_rect_t *r) { return (int64_t)r->w * r->h; }
+static int contains(const gfx_rect_t *a, const gfx_rect_t *b) { return b->x >= a->x && b->y >= a->y && b->x + b->w <= a->x + a->w && b->y + b->h <= a->y + a->h; }
+
+/* The same area is often damaged in several of the frames a buffer missed (an animation): draw it once. Rectangles that lie inside
+ * another are dropped, and two rectangles whose bounding box is no bigger than both together are replaced by it. */
+static int merge_rects(gfx_rect_t *r, int n)
+{
+    for (int again = 1; again;) {
+        again = 0;
+        for (int i = 0; i < n && !again; i++)
+            for (int j = i + 1; j < n && !again; j++) {
+                gfx_rect_t u;
+                int32_t x0 = imin(r[i].x, r[j].x), y0 = imin(r[i].y, r[j].y);
+                u = (gfx_rect_t){ x0, y0, imax(r[i].x + r[i].w, r[j].x + r[j].w) - x0, imax(r[i].y + r[i].h, r[j].y + r[j].h) - y0 };
+                if (contains(&r[i], &r[j]) || rarea(&u) <= rarea(&r[i]) + rarea(&r[j])) {
+                    r[i] = contains(&r[i], &r[j]) ? r[i] : u;
+                    r[j] = r[--n];
+                    again = 1;
+                }
+            }
+    }
+    return n;
+}
 
 int gfx_dmg_collect(gfx_dmg_t *d, int buf, const gfx_rect_t *cur, int n_cur, gfx_rect_t *out)
 {
@@ -303,7 +335,7 @@ int gfx_dmg_collect(gfx_dmg_t *d, int buf, const gfx_rect_t *cur, int n_cur, gfx
         }
     }
     if (full) { out[0] = (gfx_rect_t){ 0, 0, d->full_w, d->full_h }; return 1; }
-    return n;
+    return merge_rects(out, n);
 }
 
 /* ---- clip ---- */
@@ -490,6 +522,9 @@ int32_t gfx_text_width(const gfx_font_t *f, const char *s)
     return w;
 }
 
+void gfx_text_bg(gfx_t *g, uint32_t rgb) { g->use_bg = 1; g->text_bg = rgb; }
+void gfx_text_bg_off(gfx_t *g) { g->use_bg = 0; }
+
 int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s)
 {
     int32_t base = y + f->ascent;
@@ -506,7 +541,7 @@ int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t r
                     int32_t px = gx + i;
                     if (!a || px < g->cx0 || px >= g->cx1) continue;
                     uint8_t *p = pptr(&g->fb, px, py);
-                    wr_rgb(&g->fb, p, a >= 250 ? rgb : gfx_mix(rd_rgb(&g->fb, p), rgb, a));
+                    wr_rgb(&g->fb, p, a >= 250 ? rgb : gfx_mix(g->use_bg ? g->text_bg : rd_rgb(&g->fb, p), rgb, a));
                 }
             }
         }

@@ -89,7 +89,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     static gfx_dmg_t dmg, dmgb;
     gfx_dmg_init(&dmg, 400, 240);
     gfx_dmg_init(&dmgb, 320, 240);
-    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code;
+    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline;
     home_t shown_b = h;
     int full_n = 1, full_b = 1, bench_pending = 0, quit = 0;
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
@@ -113,7 +113,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
             slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
             h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
             h.late = late; h.late_heavy = late_heavy; h.vsync = gt.method; h.vsync_bot = gb.method;
-            h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.fallbacks_top = gt.fallbacks; h.fallbacks_bot = gb.fallbacks;
+            h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline; h.fallbacks_top = gt.fallbacks; h.fallbacks_bot = gb.fallbacks;
         }
         if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); full_b = 1; full_n = 1; }
         home_scroll(&h);
@@ -183,7 +183,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 case HOME_ITEM_VSYNC:
                     gfx_vsync_allowed = !gt.method;
                     gfx_set_vsync(&gt, gfx_vsync_allowed); gfx_set_vsync(&gb, gfx_vsync_allowed);
-                    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; full_n = 1; full_b = 1;
+                    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline; full_n = 1; full_b = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
                 }

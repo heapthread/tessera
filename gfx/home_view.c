@@ -32,7 +32,7 @@ static void logo(gfx_t *g, int32_t x, int32_t y, uint32_t ms)
         }
 }
 
-static void card_title(gfx_t *g, int32_t x, int32_t y, const char *s) { gfx_text(g, SM, x, y, ui_theme->accent, s); }
+static void card_title(gfx_t *g, int32_t x, int32_t y, const char *s) { gfx_text_bg(g, ui_theme->panel); gfx_text(g, SM, x, y, ui_theme->accent, s); gfx_text_bg_off(g); }
 
 void home_draw_top(gfx_t *g, const home_t *h)
 {
@@ -98,15 +98,17 @@ void home_draw_top(gfx_t *g, const home_t *h)
     b[0] = 0; ui_catu(b, sizeof b, h->frame_ms); ui_cat(b, sizeof b, " MAX "); ui_catu(b, sizeof b, h->worst_ms); ui_key_value(g, 20, 181, 106, "FRAME", b, h->worst_ms > 18 ? t->warn : t->text);
     b[0] = 0; ui_catu(b, sizeof b, h->draw_ms); ui_cat(b, sizeof b, "+"); ui_catu(b, sizeof b, h->present_ms); ui_cat(b, sizeof b, "+"); ui_catu(b, sizeof b, h->wait_ms);
     ui_key_value(g, 20, 194, 106, "D+P+W", b, t->text);
-    b[0] = 0; ui_catu(b, sizeof b, h->dirty_px); ui_cat(b, sizeof b, h->fastmem ? " WC" : " SO"); ui_cat(b, sizeof b, h->vsync == 1 ? " V4" : h->vsync == 2 ? " VF" : " TM"); ui_key_value(g, 20, 207, 106, "PIXELS", b, t->dim);
+    b[0] = 0; ui_catu(b, sizeof b, h->dirty_px); ui_cat(b, sizeof b, h->fastmem ? " WC" : " SO"); ui_cat(b, sizeof b, h->vsync == 1 ? " V4" : h->vsync == 3 ? " VC" : " TM"); ui_key_value(g, 20, 207, 106, "PIXELS", b, t->dim);
 
     ui_panel(g, 139, 150, 122, 80, 0);
     card_title(g, 147, 154, "MEMORY POOL");
     uint32_t used = h->pool_total - h->pool_free;
     ui_progress(g, 147, 174, 106, 10, used, h->pool_total ? h->pool_total : 1, t->accent);
     b[0] = 0; ui_catu(b, sizeof b, used); ui_cat(b, sizeof b, " / "); ui_catu(b, sizeof b, h->pool_total);
+    gfx_text_bg(g, t->panel);
     gfx_text_center(g, SM, 139, 190, 122, t->text, b);
     gfx_text_center(g, SM, 139, 207, 122, t->dim, "4 KiB pages used");
+    gfx_text_bg_off(g);
 
     ui_panel(g, 266, 150, 122, 80, 0);
     card_title(g, 274, 154, "KERNEL");
@@ -127,10 +129,12 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         for (int i = 0; i < HOME_BENCH_N; i++) {
             int32_t y = 36 + i * 24;
             ui_panel(g, 10, y, 300, 21, 0);
+            gfx_text_bg(g, t->panel);
             gfx_text(g, NM, 18, y + 2, t->text, names[i]);
             b[0] = 0;
             if (h->bench_valid) { ui_catu(b, sizeof b, h->bench[i]); ui_cat(b, sizeof b, " ms"); } else ui_cat(b, sizeof b, "...");
             gfx_text_right(g, NM, 302, y + 2, h->bench_valid ? t->good : t->dim, b);
+            gfx_text_bg_off(g);
         }
         gfx_text(g, SM, 12, 208, t->dim, h->fastmem ? "VRAM is write-combining. Lower is better." : "VRAM is strongly ordered. Lower is better.");
         gfx_text(g, SM, 12, 224, t->dim, h->bench_valid ? "Photograph this screen to compare builds." : "Running...");
@@ -138,7 +142,7 @@ void home_draw_bottom(gfx_t *g, home_t *h)
     }
     if (h->page == HOME_PAGE_ABOUT) {
         ui_titlebar(g, "About", "B: back");
-        static const char *const syn[3] = { "TIMED", "BIT4", "FLAG" };
+        static const char *const syn[4] = { "TIMED", "BIT4", "?", "VCNT" };
         gfx_text(g, NM, 12, 34, t->text, "Screens");
         b[0] = 0; ui_cat(b, sizeof b, "TOP 400x240 "); ui_cat(b, sizeof b, h->mode_top); ui_cat(b, sizeof b, " x"); ui_catu(b, sizeof b, (uint32_t)h->nbuf_top);
         ui_cat(b, sizeof b, " SYNC "); ui_cat(b, sizeof b, syn[h->vsync & 3]); ui_cat(b, sizeof b, " ("); ui_catu(b, sizeof b, (uint32_t)h->probe_top); ui_cat(b, sizeof b, ")");
@@ -157,10 +161,12 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         gfx_text(g, SM, 12, 138, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "SPARE "); ui_cath(b, sizeof b, h->fb_addr[2]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[3]);
         gfx_text(g, SM, 12, 151, t->dim, b);
-        gfx_text(g, NM, 12, 172, t->text, "Boot options");
-        gfx_text(g, SM, 12, 190, t->dim, "L: copy present  R: skip home  DOWN: no WC");
-        gfx_text(g, SM, 12, 203, t->dim, "A/X/Y/B/SELECT: as in M4");
-        gfx_text(g, SM, 12, 220, t->dim, "Sync code 10 = bit4 ok, 20 = flag ok, 30 = off");
+        b[0] = 0; ui_cat(b, sizeof b, "VCOUNT MAX "); ui_catu(b, sizeof b, h->vmax); ui_cat(b, sizeof b, "  VIRQ LINE "); ui_catu(b, sizeof b, h->vline);
+        gfx_text(g, SM, 12, 164, t->dim, b);
+        gfx_text(g, NM, 12, 176, t->text, "Boot options");
+        gfx_text(g, SM, 12, 192, t->dim, "L: copy present  R: skip home  DOWN: no WC");
+        gfx_text(g, SM, 12, 205, t->dim, "A/X/Y/B/SELECT: as in M4");
+        gfx_text(g, SM, 12, 221, t->dim, "Sync code 40 = vcount ok, 10 = bit4 ok, 30 = off");
         return;
     }
     ui_titlebar(g, "Home", "A: open");
@@ -171,7 +177,7 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         ui_cat(items[i], sizeof items[i], i == HOME_ITEM_THEME ? (ui_theme == &ui_theme_dark ? "Theme: dark" : "Theme: light")
                                          : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy")
                                          : i == HOME_ITEM_FASTMEM ? (h->fastmem ? "Fast VRAM: on" : "Fast VRAM: off")
-                                         : i == HOME_ITEM_VSYNC ? (h->vsync == 1 ? "VSync: bit4" : h->vsync == 2 ? "VSync: flag" : "VSync: timed") : home_items[i]);
+                                         : i == HOME_ITEM_VSYNC ? (h->vsync == 1 ? "VSync: bit4" : h->vsync == 3 ? "VSync: vcount" : "VSync: timed") : home_items[i]);
         ptr[i] = items[i];
     }
     ui_list(g, 10, 38, 300, 34, 5, ptr, HOME_ITEM_COUNT, h->sel, &h->top);

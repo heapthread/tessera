@@ -56,7 +56,9 @@ void ui_button(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, const char 
     const ui_theme_t *t = ui_theme;
     gfx_round_fill(g, x, y, w, h, 5, focused ? t->accent : t->panel);
     gfx_round_frame(g, x, y, w, h, 5, focused ? gfx_mix(t->accent, 0xFFFFFF, 90) : t->border);
+    gfx_text_bg(g, focused ? t->accent : t->panel);
     gfx_text_center(g, &gfx_font_normal, x, y + (h - gfx_font_normal.height) / 2, w, focused ? 0xFFFFFF : t->text, label);
+    gfx_text_bg_off(g);
 }
 
 void ui_progress(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t value, uint32_t max, uint32_t color)
@@ -78,7 +80,9 @@ void ui_badge(gfx_t *g, int32_t x, int32_t y, const char *label, uint32_t color)
 {
     int32_t w = gfx_text_width(&gfx_font_small, label) + 12;
     gfx_round_fill(g, x, y, w, 15, 7, color);
+    gfx_text_bg(g, color);
     gfx_text(g, &gfx_font_small, x + 6, y + 1, 0x101420, label);
+    gfx_text_bg_off(g);
 }
 
 void ui_list(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t rowh, int32_t rows, const char *const *items, int32_t n, int32_t sel, int32_t *top)
@@ -92,7 +96,9 @@ void ui_list(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t rowh, int32_t ro
         int f = idx == sel;
         gfx_round_fill(g, x, yy, w - 8, rowh - 3, 5, f ? t->accent : t->panel);
         if (f) gfx_round_frame(g, x, yy, w - 8, rowh - 3, 5, gfx_mix(t->accent, 0xFFFFFF, 90));
+        gfx_text_bg(g, f ? t->accent : t->panel);
         gfx_text_fit(g, &gfx_font_normal, x + 10, yy + (rowh - 3 - gfx_font_normal.height) / 2, w - 30, f ? 0xFFFFFF : t->text, items[idx]);
+        gfx_text_bg_off(g);
     }
     if (n > rows) {                                    /* scroll bar */
         int32_t th = rows * rowh - 3, bh = (int32_t)udiv((uint32_t)(th * rows), (uint32_t)n); if (bh < 12) bh = 12;
@@ -104,6 +110,8 @@ void ui_list(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t rowh, int32_t ro
 
 void ui_key_value(gfx_t *g, int32_t x, int32_t y, int32_t w, const char *key, const char *value, uint32_t vcolor)
 {
+    gfx_text_bg(g, ui_theme->panel);                         /* only used inside cards */
     gfx_text(g, &gfx_font_small, x, y, ui_theme->dim, key);
     gfx_text_right(g, &gfx_font_small, x + w, y, vcolor, value);
+    gfx_text_bg_off(g);
 }

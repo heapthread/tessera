@@ -120,3 +120,9 @@ over two frames, or copy the font into cached/VRAM-like memory. Menu scrolling f
 1154cf6: user reports menu scrolling 30 fps (3e29c8f, fast text off: 58 fps). Fast text goes back to default OFF until a scroll-case
 comparison on hardware shows it helps; defaults now: fast text OFF, new settle ON, fast VRAM ON, VCount sync, hw flip, text on
 gradients/panels blends against known background (no VRAM read) in both modes.
+
+## Round 12
+Scrolling dropped to 30-38 fps once both screens used VCount sync: the two screens' vblanks are not in phase, and presenting the top then
+the bottom each blocked for "its" refresh in sequence, so any frame with real work could cost two refreshes. Now only the top screen
+paces the loop. The bottom uses `gfx.replace`: present never waits, a flip that was not applied yet is replaced by the newest frame
+(its buffer is free again; per-buffer damage tracking is unaffected).

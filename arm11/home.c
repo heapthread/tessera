@@ -102,6 +102,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     gfx_dmg_init(&dmg, 400, 240);
     gfx_dmg_init(&dmgb, 320, 240);
     h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline;
+    gb.replace = 1;   /* the top screen paces the loop; the bottom flip must not wait for its own (unsynchronised) vblank */
     home_t shown_b = h;
     int full_n = 1, full_b = 1, bench_pending = 0, quit = 0;
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, missed = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;

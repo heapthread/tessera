@@ -333,6 +333,7 @@ static void check_damage_bottom(void)
     h.mode_top = h.mode_bot = "HW FLIP"; h.pool_total = 4096;
     gfx_init_double(&g, &f, regs, 0, vb, vc, 1);
     assert(g.hwflip && g.nbuf == 3);
+    g.replace = 1;
     gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
     gfx_dmg_t dmg; gfx_dmg_init(&dmg, 320, 240);
     shown = h; int full_n = 1;

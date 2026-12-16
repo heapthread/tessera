@@ -35,6 +35,7 @@ typedef struct gfx {
     int mirror_b;              /* top screen: also program the right-eye (B) slots */
     uint32_t pend_ready;       /* gfx_ms() value from which the pending flip counts as applied */
     uint32_t frames;
+    int replace;               /* 1: gfx_present does not wait for the previous flip; it replaces a pending one (use for the screen that is not the pacing screen) */
     int use_bg; uint32_t text_bg;
     uint32_t gr_top, gr_bot, gr_inv; int32_t gr_y0;   /* gfx_text_grad(): background is a vertical gradient, text blends against its colour at the line centre */   /* gfx_text_bg(): text is blended against this colour instead of reading the screen (fast; only valid on flat backgrounds) */
     const char *mode;          /* "HW FLIP", "COPY" or "SINGLE" for on-screen diagnostics */

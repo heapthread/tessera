@@ -240,8 +240,9 @@ void gfx_set_hwflip(gfx_t *g, int allow_hwflip)
         if (g->nbuf == 3) s1 = g->buf[k2];
     } else { s0 = g->buf[1]; s1 = g->buf[2]; }
     volatile uint32_t *pdc = g->pdc;
-    int top = g->is_top;
+    int top = g->is_top, rep = g->replace;
     gfx_init_double(g, &f, pdc, top, s0, s1, allow_hwflip);
+    g->replace = rep;
 }
 
 void gfx_begin(gfx_t *g)
@@ -286,7 +287,8 @@ void gfx_present(gfx_t *g)
         drain();
         return;
     }
-    gfx_sync(g);                                      /* never replace a flip the hardware may not have applied yet */
+    if (g->replace) settle(g);                        /* the newest frame wins: a pending flip that was not applied yet is simply replaced (its buffer becomes free) */
+    else gfx_sync(g);                                 /* never replace a flip the hardware may not have applied yet */
     int back = g->slot ^ 1;                           /* register slot that is not on screen */
     uint32_t addr = (uint32_t)(uintptr_t)g->buf[g->di];
     volatile uint32_t *p = g->pdc;

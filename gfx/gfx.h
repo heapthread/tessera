@@ -1,0 +1,86 @@
+#ifndef TESSERA_GFX_H
+#define TESSERA_GFX_H
+/* Tessera graphics layer (M5). Drawing is done on a gfx_t: a target framebuffer (column-major, rotated, any of the
+ * three 3DS pixel formats), a clip rectangle, and optionally a pair of buffers for double buffering.
+ *
+ * Colours are 0xRRGGBB everywhere. No division and no unaligned accesses (ARM11 build rules). */
+#include <stdint.h>
+#include "fb.h"
+
+typedef struct { uint16_t off; uint8_t w, h; int8_t xo, yo; uint8_t adv; } gfx_glyph_t;
+typedef struct {
+    const gfx_glyph_t *gl;     /* ASCII first .. first+94 */
+    const unsigned char *px;   /* 8-bit coverage, row-major per glyph */
+    uint8_t first, height, ascent;
+} gfx_font_t;
+extern const gfx_font_t gfx_font_small, gfx_font_normal, gfx_font_title;
+
+typedef struct gfx {
+    fb_t fb;                   /* current draw target */
+    int32_t cx0, cy0, cx1, cy1;/* clip rectangle [cx0,cx1) x [cy0,cy1) */
+    /* double buffering */
+    uint8_t *buf[2];           /* buf[shown] is on screen, buf[1-shown] is the draw target */
+    int shown;
+    int hwflip;                /* 1: present() flips PDC registers; 0: present() copies to the front buffer */
+    volatile uint32_t *pdc;    /* PDC register block (NULL on the host) */
+    int is_top;
+    int mirror_b;              /* top screen: also program the right-eye (B) slots */
+    uint32_t wait_until;       /* gfx_ms() value before which the old front buffer is still being scanned out */
+    uint32_t frames;
+    const char *mode;          /* "HW FLIP", "COPY" or "SINGLE" for on-screen diagnostics */
+} gfx_t;
+
+/* Platform hooks (arm11 provides real ones; the host test provides fakes). */
+uint32_t gfx_ms(void);
+void gfx_sleep_ms(uint32_t ms);
+
+/* --- setup ---------------------------------------------------------------------------------------------------- */
+/* Wrap an existing fb_t without double buffering (draws straight to the screen). */
+void gfx_init_single(gfx_t *g, const fb_t *fb);
+/* Double buffer for the screen currently described by fb/pdc. spare is a buffer of fb->stride*fb->width bytes
+ * (VRAM). allow_hwflip=0 forces the copy path. Falls back to copy when hardware flipping looks unsafe. */
+void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is_top, uint8_t *spare, int allow_hwflip);
+/* Switch an already double-buffered screen between hardware flip and copy presentation at run time. */
+void gfx_set_hwflip(gfx_t *g, int allow_hwflip);
+/* Waits until the draw target is safe to write (previous flip has been scanned out). */
+void gfx_begin(gfx_t *g);
+/* Makes the drawn frame visible. */
+void gfx_present(gfx_t *g);
+/* The buffer that is on screen now, as an fb_t (for legacy drawing code that writes the screen directly). */
+fb_t gfx_front_fb(const gfx_t *g);
+
+/* --- state ---------------------------------------------------------------------------------------------------- */
+void gfx_clip(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h);   /* intersect with the full screen */
+void gfx_noclip(gfx_t *g);
+uint32_t gfx_pack(const fb_t *fb, uint32_t rgb);           /* RGB -> native pixel value */
+
+/* --- primitives ----------------------------------------------------------------------------------------------- */
+void gfx_clear(gfx_t *g, uint32_t rgb);
+void gfx_fill(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb);
+void gfx_fill_alpha(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb, uint32_t a);   /* a 0..255 */
+void gfx_vgradient(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t top, uint32_t bottom);
+void gfx_hline(gfx_t *g, int32_t x, int32_t y, int32_t w, uint32_t rgb);
+void gfx_vline(gfx_t *g, int32_t x, int32_t y, int32_t h, uint32_t rgb);
+void gfx_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb);              /* 1 px outline */
+void gfx_round_fill(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgb);
+void gfx_round_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgb);
+void gfx_disc(gfx_t *g, int32_t cx, int32_t cy, int32_t r, uint32_t rgb);
+void gfx_pixel(gfx_t *g, int32_t x, int32_t y, uint32_t rgb);
+uint32_t gfx_getpixel(const gfx_t *g, int32_t x, int32_t y);                                   /* 0xRRGGBB */
+uint32_t gfx_mix(uint32_t c0, uint32_t c1, uint32_t a);                                        /* a=0 -> c0, 255 -> c1 */
+
+/* Image blit: src is w*h 32-bit 0xAARRGGBB pixels (alpha 0 skipped, 255 copied, else blended). */
+void gfx_blit_argb(gfx_t *g, int32_t x, int32_t y, const uint32_t *src, int32_t w, int32_t h);
+/* 1-bit mask (row-major, MSB first, rows padded to bytes) drawn in one colour: icons. */
+void gfx_blit_mask1(gfx_t *g, int32_t x, int32_t y, const uint8_t *bits, int32_t w, int32_t h, uint32_t rgb);
+
+/* --- text ----------------------------------------------------------------------------------------------------- */
+/* (x,y) is the top-left of the line box. Returns the x after the last glyph. Characters outside ASCII 32..126 show '?'. */
+int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s);
+int32_t gfx_text_width(const gfx_font_t *f, const char *s);
+/* Draws with "..." if it does not fit in maxw. */
+void gfx_text_fit(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, int32_t maxw, uint32_t rgb, const char *s);
+void gfx_text_center(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, int32_t w, uint32_t rgb, const char *s);
+void gfx_text_right(gfx_t *g, const gfx_font_t *f, int32_t xr, int32_t y, uint32_t rgb, const char *s);
+
+#endif

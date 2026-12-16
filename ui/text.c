@@ -3,9 +3,10 @@
 
 void fb_rect(const fb_t *fb, uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb)
 {
-    for (uint32_t i = x; i < x + w && i < fb->width; i++)
-        for (uint32_t j = y; j < y + h && j < fb->height; j++)
-            fb_put(fb, i, j, rgb);
+    if (x >= fb->width || y >= fb->height) return;
+    if (w > fb->width - x) w = fb->width - x;
+    if (h > fb->height - y) h = fb->height - y;
+    fb_fill_rect(fb, (int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h, rgb);
 }
 
 static int glyph_index(char c)

@@ -12,6 +12,7 @@
 #include "../arm9/svc.h"
 #include "../ui/text.h"
 #include "sdui.h"
+#include "../gfx/gfx.h"
 
 void gic_init(void);
 void arm11_timer_init(void);
@@ -20,6 +21,10 @@ extern volatile uint32_t arm11_ms, arm11_sec;
 
 static fb_t top, bot;
 static int have_top;
+/* M5: while the home screen runs, the visible buffer changes every frame; kpanic and the heartbeat must follow it. */
+gfx_t *kgfx_top, *kgfx_bot;
+volatile int gfx_home_active;
+void screens_set_front(const fb_t *t, const fb_t *b) { top = *t; bot = *b; }
 
 #include "../kernel/vm.h"
 #include "../kernel/palloc.h"
@@ -27,6 +32,7 @@ static int have_top;
 #include "../kernel/ktest.h"
 #include "plat.h"
 #include "kmon.h"
+#include "home.h"
 
 volatile int pxi_link_up;
 
@@ -47,6 +53,8 @@ uint32_t kinfo_pool_base;
 void kpanic(const char *why, uint32_t a, uint32_t b, uint32_t c, const char *thread)
 {
     pxi_sync_set((uint8_t)(PXI_ST_FAULT_BASE | 0xFu));
+    if (kgfx_top) top = gfx_front_fb(kgfx_top);
+    if (kgfx_bot) bot = gfx_front_fb(kgfx_bot);
     if (have_top) {
         char s[12];
         fb_rect(&top, 0, 0, top.width, top.height, 0xA00000);
@@ -284,8 +292,9 @@ static void app_main(void *arg)
         pxi_link_up = 1;
         dbg_mark(15);
         if (!(k0 & KEY_SELECT) && have_top && have_bot) {
-            kmon_run(&top, &bot);                    /* M4: kernel monitor + self-test results; START continues to the SD browser */
-            sdui_run(&top, &bot);
+            kmon_run(&top, &bot);                    /* M4: kernel monitor + self-test results; START continues */
+            if (!(k0 & KEY_R)) home_run(&top, &bot, !(k0 & KEY_L));   /* M5 home screen; hold R at boot to skip it, L = copy present */
+            sdui_run(&top, &bot);                    /* M3 SD browser */
         }
         fb_rect(&top, 0, 0, top.width, top.height, BG);
         text_draw(&top, 8, 6, 3, 0xFFFFFF, "TESSERA M2");
@@ -489,7 +498,7 @@ static void hb_thread(void *arg)
         cat(t, sizeof t, "HB "); fmt_u32(b, arm11_ms >> 8); cat(t, sizeof t, b);
         cat(t, sizeof t, " K"); fmt_u32(b, ktest_count); cat(t, sizeof t, b);
         cat(t, sizeof t, pxi_link_up ? " L1" : " L0");
-        if (have_top) { fb_rect(&top, 300, 0, 100, 9, BG); text_draw(&top, 302, 1, 1, 0x80FF80, t); }
+        if (have_top && !gfx_home_active) { fb_rect(&top, 300, 0, 100, 9, BG); text_draw(&top, 302, 1, 1, 0x80FF80, t); }
         thread_sleep(250);
     }
 }

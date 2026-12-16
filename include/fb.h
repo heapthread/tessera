@@ -18,5 +18,9 @@ typedef struct {
 int  fb_init(fb_t *fb, volatile uint32_t *regs, uint32_t width, uint32_t height);
 void fb_put(const fb_t *fb, uint32_t x, uint32_t y, uint32_t rgb);
 void fb_fill(const fb_t *fb, uint32_t rgb);
+/* Fast clipped rectangle fill (column runs, word stores). Same colours as fb_put. */
+void fb_fill_rect(const fb_t *fb, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb);
+/* RGB -> native pixel value (RGBA8: 0xRRGGBBFF word, RGB8: 0xRRGGBB, RGB565). */
+uint32_t fb_pack(const fb_t *fb, uint32_t rgb);
 
 #endif

@@ -1,0 +1,178 @@
+/* Host test for the gfx layer: pixel-exact checks against fb_put, clipping, formats, double buffering with a fake PDC,
+ * and renders the home screens to build/gfx_*.ppm for visual inspection. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gfx.h"
+#include "ui.h"
+#include "home_view.h"
+#include "hw/lcd.h"
+
+static uint32_t now_ms;
+uint32_t gfx_ms(void) { return now_ms; }
+void gfx_sleep_ms(uint32_t ms) { now_ms += ms; }
+uint32_t gfx_selftest_hash(uint8_t *scratch);
+
+static fb_t mk(uint32_t fmt, uint32_t w, uint32_t h, uint8_t *mem)
+{
+    fb_t f; f.format = fmt; f.bpp = fmt == PDC_FMT_RGBA8 ? 4 : fmt == PDC_FMT_RGB8 ? 3 : 2;
+    f.stride = h * f.bpp; f.width = w; f.height = h; f.base = mem; return f;
+}
+
+static void check_fill_vs_put(uint32_t fmt)
+{
+    static uint8_t a[400 * 240 * 4 + 16], b[400 * 240 * 4 + 16];
+    fb_t fa = mk(fmt, 400, 240, a + 0), fb_ = mk(fmt, 400, 240, b + 0);
+    memset(a, 0, sizeof a); memset(b, 0, sizeof b);
+    static const int32_t rects[][4] = { {0,0,400,240}, {3,5,17,23}, {-5,-5,20,20}, {390,230,50,50}, {100,1,1,238}, {7,7,0,5}, {50,50,1,1}, {201,3,63,7} };
+    for (unsigned r = 0; r < sizeof rects / sizeof rects[0]; r++) {
+        uint32_t col = 0x102030u * (r + 1) + 0x0A0B0Cu;
+        fb_fill_rect(&fa, rects[r][0], rects[r][1], rects[r][2], rects[r][3], col);
+        for (int32_t x = rects[r][0]; x < rects[r][0] + rects[r][2]; x++)
+            for (int32_t y = rects[r][1]; y < rects[r][1] + rects[r][3]; y++)
+                if (x >= 0 && y >= 0 && x < 400 && y < 240) fb_put(&fb_, (uint32_t)x, (uint32_t)y, col);
+    }
+    assert(memcmp(a, b, 400 * 240 * fa.bpp) == 0);
+    /* misaligned base (odd 2-byte offset) must still be correct */
+    if (fmt == PDC_FMT_RGB565) {
+        fb_t fm = mk(fmt, 400, 240, a + 2), fn = mk(fmt, 400, 240, b + 2);
+        memset(a, 0, sizeof a); memset(b, 0, sizeof b);
+        fb_fill_rect(&fm, 5, 5, 31, 33, 0xFF8040);
+        for (uint32_t x = 5; x < 36; x++) for (uint32_t y = 5; y < 38; y++) fb_put(&fn, x, y, 0xFF8040);
+        assert(memcmp(a, b, 400 * 240 * 2 + 2) == 0);
+    }
+}
+
+static void check_gfx(uint32_t fmt)
+{
+    static uint8_t mem[400 * 240 * 4];
+    fb_t f = mk(fmt, 400, 240, mem);
+    gfx_t g; gfx_init_single(&g, &f);
+    gfx_clear(&g, 0x000000);
+    gfx_clip(&g, 10, 10, 20, 20);
+    gfx_fill(&g, 0, 0, 400, 240, 0xFF0000);
+    assert(gfx_getpixel(&g, 9, 9) == 0 && gfx_getpixel(&g, 10, 10) != 0 && gfx_getpixel(&g, 29, 29) != 0 && gfx_getpixel(&g, 30, 30) == 0);
+    gfx_noclip(&g);
+    gfx_clear(&g, 0xFFFFFF);
+    gfx_fill_alpha(&g, 0, 0, 10, 10, 0x000000, 128);
+    uint32_t c = gfx_getpixel(&g, 5, 5) & 0xFF;
+    assert(c > 100 && c < 150);
+    gfx_pixel(&g, 399, 239, 0x123456);
+    uint32_t v = gfx_getpixel(&g, 399, 239);
+    if (fmt == PDC_FMT_RGB565) assert((v >> 16) >= 0x10 - 8 && (v >> 16) <= 0x10 + 8); else assert(v == 0x123456);
+    /* gradient: endpoints, monotonic, clipped */
+    gfx_vgradient(&g, 0, 0, 400, 240, 0x000000, 0xFF0000);
+    assert(gfx_getpixel(&g, 7, 0) == 0 && (gfx_getpixel(&g, 7, 239) >> 16) >= 240 && gfx_getpixel(&g, 399, 120) != 0);
+    for (int32_t y = 1; y < 240; y++) assert((gfx_getpixel(&g, 5, y) >> 16) >= (gfx_getpixel(&g, 5, y - 1) >> 16) || fmt == PDC_FMT_RGB565);
+    /* text draws something inside its box and nothing outside */
+    gfx_clear(&g, 0x000000);
+    int32_t x1 = gfx_text(&g, &gfx_font_normal, 20, 20, 0xFFFFFF, "Hello");
+    assert(x1 > 20 + 20);
+    int lit = 0;
+    for (int32_t y = 0; y < 240; y++) for (int32_t x = 0; x < 400; x++) if (gfx_getpixel(&g, x, y)) { lit++; assert(x >= 18 && x < x1 + 3 && y >= 18 && y < 20 + 20); }
+    assert(lit > 40);
+    /* clipped text must not touch pixels outside the clip */
+    gfx_clear(&g, 0x000000); gfx_clip(&g, 0, 0, 30, 240);
+    gfx_text(&g, &gfx_font_title, 20, 100, 0xFFFFFF, "WWWW");
+    gfx_noclip(&g);
+    for (int32_t y = 0; y < 240; y++) for (int32_t x = 30; x < 400; x++) assert(gfx_getpixel(&g, x, y) == 0);
+}
+
+static void check_double(void)
+{
+    static uint8_t vram[4][400 * 240 * 2];
+    uint32_t regs[0x100 / 4] = {0};
+    fb_t f = mk(PDC_FMT_RGB565, 400, 240, vram[0]);
+    /* host pointers do not fit the 32-bit address registers: use fake small addresses and translate in the test */
+    uint32_t a0 = (uint32_t)(uintptr_t)vram[0];
+    regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[0x94 / 4] = a0; regs[0x98 / 4] = a0;
+    gfx_t g;
+    gfx_init_double(&g, &f, regs, 1, vram[1], 1);
+    assert(g.hwflip && g.mirror_b && g.fb.base == vram[1]);
+    gfx_clear(&g, 0x00FF00);
+    now_ms = 100;
+    gfx_present(&g);
+    assert(regs[PDC_FB_SELECT / 4] == 1 && g.fb.base == vram[0]);
+    assert(regs[PDC_FB_A_ADDR2 / 4] == (uint32_t)(uintptr_t)vram[1]);       /* truncated on 64-bit hosts: compare low 32 bits */
+    assert(regs[0x98 / 4] == regs[PDC_FB_A_ADDR2 / 4]);
+    uint32_t t = now_ms; gfx_begin(&g); assert(now_ms >= t + 19 - 0 || now_ms >= 119);
+    gfx_clear(&g, 0xFF0000);
+    gfx_present(&g);
+    assert(regs[PDC_FB_SELECT / 4] == 0 && regs[PDC_FB_A_ADDR1 / 4] == (uint32_t)(uintptr_t)vram[0] && g.fb.base == vram[1]);
+    fb_t fr = gfx_front_fb(&g); assert(fr.base == vram[0]);
+    /* run-time switch to copy and back, and sel=1 start (front shown through slot 2) */
+    gfx_set_hwflip(&g, 0); assert(!g.hwflip && gfx_front_fb(&g).base == vram[0]);
+    gfx_set_hwflip(&g, 1); assert(g.hwflip && gfx_front_fb(&g).base == vram[0]);
+    regs[PDC_FB_A_ADDR1 / 4] = 0x1234; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[PDC_FB_SELECT / 4] = 1;
+    gfx_init_double(&g, &f, regs, 0, vram[1], 1);
+    assert(g.hwflip && g.shown == 1 && g.fb.base == vram[1]);
+    gfx_present(&g);
+    assert(regs[PDC_FB_SELECT / 4] == 0 && regs[PDC_FB_A_ADDR1 / 4] == (uint32_t)(uintptr_t)vram[1]);
+    regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[PDC_FB_SELECT / 4] = 0;
+    regs[0x94 / 4] = a0; regs[0x98 / 4] = a0;
+    /* front address does not match what the hardware shows -> copy mode */
+    regs[PDC_FB_A_ADDR1 / 4] = 0x4444;
+    gfx_init_double(&g, &f, regs, 0, vram[1], 1); assert(!g.hwflip);
+    regs[PDC_FB_A_ADDR1 / 4] = a0;
+    /* different right-eye address -> copy mode */
+    regs[0x94 / 4] = 0x2222;
+    gfx_init_double(&g, &f, regs, 1, vram[2], 1);
+    assert(!g.hwflip && !strcmp(g.mode, "COPY"));
+    gfx_clear(&g, 0x0000FF); gfx_present(&g);
+    gfx_t front; gfx_init_single(&front, &f);
+    assert(gfx_getpixel(&front, 3, 3) == gfx_getpixel(&g, 3, 3) && (gfx_getpixel(&front, 3, 3) & 0xFF) > 200);
+    /* bottom screen ignores B */
+    regs[0x94 / 4] = 0x2222;
+    gfx_init_double(&g, &f, regs, 0, vram[3], 1);
+    assert(g.hwflip && !g.mirror_b);
+    gfx_init_double(&g, &f, regs, 0, vram[3], 0);
+    assert(!g.hwflip);
+}
+
+static void dump(const char *path, gfx_t *g)
+{
+    FILE *o = fopen(path, "wb");
+    fprintf(o, "P6\n%u %u\n255\n", g->fb.width, g->fb.height);
+    for (uint32_t y = 0; y < g->fb.height; y++)
+        for (uint32_t x = 0; x < g->fb.width; x++) {
+            uint32_t c = gfx_getpixel(g, (int32_t)x, (int32_t)y);
+            fputc((c >> 16) & 255, o); fputc((c >> 8) & 255, o); fputc(c & 255, o);
+        }
+    fclose(o);
+}
+
+static void render_all(const char *dir)
+{
+    static uint8_t mt[400 * 240 * 4], mb[320 * 240 * 4];
+    fb_t ft = mk(PDC_FMT_RGB8, 400, 240, mt), fb_ = mk(PDC_FMT_RGB8, 320, 240, mb);
+    gfx_t gt, gb; gfx_init_single(&gt, &ft); gfx_init_single(&gb, &fb_);
+    home_t h; memset(&h, 0, sizeof h);
+    h.ms = 83000; h.frame = 5000; h.fps = 52; h.frame_ms = 19; h.present_ms = 1; h.mode_top = "HW FLIP"; h.mode_bot = "HW FLIP";
+    h.pool_total = 4096; h.pool_free = 3880; h.switches = 123456; h.sel = 2;
+    char p[256];
+    for (int pg = 0; pg < 3; pg++) {
+        h.page = pg;
+        for (int th = 0; th < 2; th++) {
+            ui_theme = th ? &ui_theme_light : &ui_theme_dark;
+            if (pg == 1 && !th) { home_bench(&gt, &h); }
+            home_draw_top(&gt, &h); home_draw_bottom(&gb, &h);
+            snprintf(p, sizeof p, "%s/gfx_top_%d_%d.ppm", dir, pg, th); dump(p, &gt);
+            snprintf(p, sizeof p, "%s/gfx_bot_%d_%d.ppm", dir, pg, th); dump(p, &gb);
+        }
+    }
+    ui_theme = &ui_theme_dark;
+}
+
+static uint8_t scratch_mem[400 * 240 * 3 + 320 * 240 * 2] __attribute__((aligned(4)));
+
+int main(int argc, char **argv)
+{
+    check_fill_vs_put(PDC_FMT_RGBA8); check_fill_vs_put(PDC_FMT_RGB8); check_fill_vs_put(PDC_FMT_RGB565);
+    check_gfx(PDC_FMT_RGBA8); check_gfx(PDC_FMT_RGB8); check_gfx(PDC_FMT_RGB565);
+    check_double();
+    render_all(argc > 1 ? argv[1] : "build");
+    printf("GFXHASH %08X\n", gfx_selftest_hash(scratch_mem));
+    puts("gfx_test ok");
+    return 0;
+}

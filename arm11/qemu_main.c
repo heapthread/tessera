@@ -8,6 +8,9 @@
 #include "hw/mpcore.h"
 
 void gic_init(void);
+uint32_t gfx_selftest_hash(uint8_t *scratch);
+uint32_t gfx_ms(void) { return 0; }
+void gfx_sleep_ms(uint32_t ms) { (void)ms; }
 void arm11_timer_init(void);
 void klog(const char *s);
 
@@ -48,6 +51,7 @@ void arm11_main(void)
     __asm__ volatile("cpsie i");
     thread_yield();
     while (!ktest_done) __asm__ volatile("wfi");
+    klog("GFXHASH "); hex(gfx_selftest_hash((uint8_t *)(PLAT_POOL_BASE + 0xC00000u))); klog("\n");
     klog(ktest_done == 1 ? "RESULT: PASS\n" : "RESULT: FAIL\n");
     qemu_exit();
     for (;;) __asm__ volatile("wfi");

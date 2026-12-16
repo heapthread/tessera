@@ -84,7 +84,7 @@ void kmon_run(const fb_t *top, const fb_t *bot)
                 tl(bot, BOT_BG, 74 + 10 * row, 1, ti.state == T_RUN ? 0xFFFFFF : 0xA0A0A0, t);
                 row++;
             }
-            tl(bot, BOT_BG, 228, 1, 0xA0A0FF, "PRESS START: SD BROWSER (M3)");
+            tl(bot, BOT_BG, 228, 1, 0xA0A0FF, "PRESS START: HOME SCREEN (M5)");
         }
         thread_sleep(8);                 /* block instead of spinning in wfi, so lower-priority threads get the CPU */
     }

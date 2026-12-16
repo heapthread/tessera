@@ -115,3 +115,8 @@ Benchmark (ms): 20 fills 50, 4 alpha fills 424, 60 text lines 232, 50 ARGB blits
 VRAM read 72 KB 4, VRAM burst 4, RAM word write 288 KB x4 40. VRAM is fast with write-combining; RAM (D-cache off) is slower than VRAM.
 Open: page-change repaint of the bottom screen costs ~26 ms in text (font data is read from uncached RAM); options: lazy rows, split
 over two frames, or copy the font into cached/VRAM-like memory. Menu scrolling fps not yet reported.
+
+## Round 11
+1154cf6: user reports menu scrolling 30 fps (3e29c8f, fast text off: 58 fps). Fast text goes back to default OFF until a scroll-case
+comparison on hardware shows it helps; defaults now: fast text OFF, new settle ON, fast VRAM ON, VCount sync, hw flip, text on
+gradients/panels blends against known background (no VRAM read) in both modes.

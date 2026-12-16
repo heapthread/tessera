@@ -18,14 +18,18 @@ extern const gfx_font_t gfx_font_small, gfx_font_normal, gfx_font_title;
 typedef struct gfx {
     fb_t fb;                   /* current draw target */
     int32_t cx0, cy0, cx1, cy1;/* clip rectangle [cx0,cx1) x [cy0,cy1) */
-    /* double buffering */
-    uint8_t *buf[2];           /* buf[shown] is on screen, buf[1-shown] is the draw target */
-    int shown;
+    /* double / triple buffering */
+    uint8_t *buf[3];           /* buf[0] starts as the screen's own buffer; copy mode uses buf[0] = screen, buf[1] = draw target */
+    int nbuf;                  /* 2 or 3 */
+    int disp;                  /* buffer on screen (hw flip) */
+    int pend;                  /* buffer whose flip has been requested but not yet applied, or -1 */
+    int di;                    /* index of the current draw target */
+    int slot;                  /* PDC register slot (0 = 0x68, 1 = 0x6C) that is on screen */
     int hwflip;                /* 1: present() flips PDC registers; 0: present() copies to the front buffer */
     volatile uint32_t *pdc;    /* PDC register block (NULL on the host) */
     int is_top;
     int mirror_b;              /* top screen: also program the right-eye (B) slots */
-    uint32_t wait_until;       /* gfx_ms() value before which the old front buffer is still being scanned out */
+    uint32_t pend_ready;       /* gfx_ms() value from which the pending flip counts as applied */
     uint32_t frames;
     const char *mode;          /* "HW FLIP", "COPY" or "SINGLE" for on-screen diagnostics */
 } gfx_t;
@@ -37,13 +41,17 @@ void gfx_sleep_ms(uint32_t ms);
 /* --- setup ---------------------------------------------------------------------------------------------------- */
 /* Wrap an existing fb_t without double buffering (draws straight to the screen). */
 void gfx_init_single(gfx_t *g, const fb_t *fb);
-/* Double buffer for the screen currently described by fb/pdc. spare is a buffer of fb->stride*fb->width bytes
- * (VRAM). allow_hwflip=0 forces the copy path. Falls back to copy when hardware flipping looks unsafe. */
-void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is_top, uint8_t *spare, int allow_hwflip);
+/* Double (spare1 = NULL) or triple buffer for the screen currently described by fb/pdc. spare0/spare1 are buffers of
+ * fb->stride*fb->width bytes (VRAM). allow_hwflip=0 forces the copy path. Falls back to copy when hardware flipping looks unsafe.
+ * Triple buffering lets drawing overlap the wait for the previous flip. */
+void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is_top, uint8_t *spare0, uint8_t *spare1, int allow_hwflip);
 /* Switch an already double-buffered screen between hardware flip and copy presentation at run time. */
 void gfx_set_hwflip(gfx_t *g, int allow_hwflip);
-/* Waits until the draw target is safe to write (previous flip has been scanned out). */
+/* Selects a draw target that is safe to write (waits for a free buffer if there is none). Call before drawing each frame;
+ * the target's content is from an earlier frame (g->di tells which buffer: see home screen for damage tracking). */
 void gfx_begin(gfx_t *g);
+/* Waits until the last flip has been applied, so gfx_front_fb() is exact. */
+void gfx_sync(gfx_t *g);
 /* Makes the drawn frame visible. */
 void gfx_present(gfx_t *g);
 typedef struct { int32_t x, y, w, h; } gfx_rect_t;
@@ -53,6 +61,21 @@ typedef struct { int32_t x, y, w, h; } gfx_rect_t;
 void gfx_present_rects(gfx_t *g, const gfx_rect_t *r, int n);
 /* The buffer that is on screen now, as an fb_t (for legacy drawing code that writes the screen directly). */
 fb_t gfx_front_fb(const gfx_t *g);
+
+/* Damage tracking for multi-buffered drawing. Each frame the caller records the rectangles it changed; for the buffer it is
+ * about to draw into, gfx_dmg_collect() returns everything that changed since that buffer was last drawn (full screen if
+ * that is too long ago or too many rectangles). Draw "clip to rect, draw whole scene" for each returned rectangle. */
+#define GFX_DMG_FRAMES 8
+#define GFX_DMG_RECTS  8
+#define GFX_DMG_OUT    16
+typedef struct {
+    gfx_rect_t r[GFX_DMG_FRAMES][GFX_DMG_RECTS];
+    int n[GFX_DMG_FRAMES];
+    uint32_t frame, gen[3];
+    int32_t full_w, full_h;
+} gfx_dmg_t;
+void gfx_dmg_init(gfx_dmg_t *d, int32_t w, int32_t h);
+int  gfx_dmg_collect(gfx_dmg_t *d, int buf, const gfx_rect_t *cur, int n_cur, gfx_rect_t *out);   /* returns count, <= GFX_DMG_OUT */
 
 /* --- state ---------------------------------------------------------------------------------------------------- */
 void gfx_clip(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h);   /* intersect with the full screen */

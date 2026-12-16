@@ -151,6 +151,8 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         gfx_text(g, SM, 14, 184, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "SPARE "); ui_cath(b, sizeof b, h->fb_addr[2]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[3]);
         gfx_text(g, SM, 14, 200, t->dim, b);
+        b[0] = 0; ui_cat(b, sizeof b, "BUFFERS PER SCREEN "); ui_catu(b, sizeof b, (uint32_t)h->nbuf_top);
+        gfx_text(g, SM, 14, 216, t->dim, b);
         return;
     }
     ui_titlebar(g, "Home", "A: open");

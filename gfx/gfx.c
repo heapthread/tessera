@@ -66,7 +66,7 @@ static void copy_words(uint8_t *dst, const uint8_t *src, uint32_t n)
     while (n--) *d++ = *s++;
 }
 
-void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is_top, uint8_t *spare, int allow_hwflip)
+void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is_top, uint8_t *spare0, uint8_t *spare1, int allow_hwflip)
 {
     *g = (gfx_t){ 0 };
     g->fb = *front;
@@ -74,8 +74,10 @@ void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is
     g->is_top = is_top;
     uint32_t bytes = front->stride * front->width;
     int hw = allow_hwflip && pdc;
+    uint32_t sel = 0;
     if (hw) {
-        uint32_t a1 = pdc[PDC_FB_A_ADDR1 / 4], a2 = pdc[PDC_FB_A_ADDR2 / 4], sel = pdc[PDC_FB_SELECT / 4] & 1u;
+        uint32_t a1 = pdc[PDC_FB_A_ADDR1 / 4], a2 = pdc[PDC_FB_A_ADDR2 / 4];
+        sel = pdc[PDC_FB_SELECT / 4] & 1u;
         /* only flip if the slot the hardware shows is the buffer we think is on screen, and the right-eye slots (top) agree */
         if ((sel ? a2 : a1) != (uint32_t)(uintptr_t)front->base) hw = 0;
         if (is_top) {
@@ -86,30 +88,58 @@ void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is
     g->hwflip = hw;
     g->mode = hw ? "HW FLIP" : "COPY";
     g->buf[0] = front->base;
-    g->buf[1] = spare;
-    g->shown = 0;
-    if (hw) g->shown = (int)(pdc[PDC_FB_SELECT / 4] & 1u);   /* slot index that is displayed; buf[] is indexed by slot */
-    if (hw) { g->buf[g->shown] = front->base; g->buf[1 - g->shown] = spare; }
-    copy_words(spare, front->base, bytes);          /* the draw target starts as a copy of what is on screen */
-    g->fb.base = spare;
+    g->buf[1] = spare0;
+    g->buf[2] = spare1;
+    g->nbuf = (hw && spare1) ? 3 : 2;
+    g->disp = 0; g->pend = -1; g->di = 1;
+    g->slot = hw ? (int)sel : 0;
+    copy_words(spare0, front->base, bytes);          /* every draw target starts as a copy of what is on screen */
+    if (g->nbuf == 3) copy_words(spare1, front->base, bytes);
+    g->fb.base = spare0;
     reset_clip(g);
+}
+
+/* A pending flip has been applied by the hardware once one refresh has passed (timer based: no vblank interrupt used). */
+static void settle(gfx_t *g)
+{
+    if (g->pend >= 0 && (int32_t)(gfx_ms() - g->pend_ready) >= 0) { g->disp = g->pend; g->slot ^= 1; g->pend = -1; }
+}
+
+void gfx_sync(gfx_t *g)
+{
+    if (!g->hwflip) return;
+    for (settle(g); g->pend >= 0; settle(g)) gfx_sleep_ms(1);
 }
 
 void gfx_set_hwflip(gfx_t *g, int allow_hwflip)
 {
     if (!g->buf[1]) return;
-    gfx_begin(g);
+    gfx_sync(g);
     fb_t f = gfx_front_fb(g);
-    uint8_t *spare = g->hwflip ? g->buf[1 - g->shown] : g->buf[1];
+    uint8_t *s0, *s1 = 0;
+    if (g->hwflip) {
+        int k1 = g->disp + 1, k2 = g->disp + 2;
+        if (k1 >= g->nbuf) k1 -= g->nbuf;
+        if (k2 >= g->nbuf) k2 -= g->nbuf;
+        s0 = g->buf[k1];
+        if (g->nbuf == 3) s1 = g->buf[k2];
+    } else { s0 = g->buf[1]; s1 = g->buf[2]; }
     volatile uint32_t *pdc = g->pdc;
     int top = g->is_top;
-    gfx_init_double(g, &f, pdc, top, spare, allow_hwflip);
+    gfx_init_double(g, &f, pdc, top, s0, s1, allow_hwflip);
 }
 
 void gfx_begin(gfx_t *g)
 {
     if (!g->hwflip) return;
-    while ((int32_t)(gfx_ms() - g->wait_until) < 0) gfx_sleep_ms(1);
+    for (;;) {
+        settle(g);
+        for (int i = 0; i < g->nbuf; i++) {              /* a buffer that is neither on screen nor waiting to be */
+            int k = g->di + i; if (k >= g->nbuf) k -= g->nbuf;
+            if (k != g->disp && k != g->pend) { g->di = k; g->fb.base = g->buf[k]; return; }
+        }
+        gfx_sleep_ms(1);                                  /* double buffering: the old front is still being scanned out */
+    }
 }
 
 static inline void drain(void)
@@ -144,27 +174,50 @@ void gfx_present(gfx_t *g)
     if (!g->buf[1]) return;                           /* single-buffer target: drawing is already visible */
     uint32_t bytes = g->fb.stride * g->fb.width;
     if (!g->hwflip) {
-        if (g->buf[0] && g->buf[1]) copy_words(g->buf[0], g->buf[1], bytes);   /* draw target is buf[1], screen is buf[0] */
+        copy_words(g->buf[0], g->buf[1], bytes);      /* draw target is buf[1], screen is buf[0] */
         drain();
         return;
     }
-    int back = 1 - g->shown;                          /* slot being drawn into */
-    uint32_t addr = (uint32_t)(uintptr_t)g->buf[back];
+    gfx_sync(g);                                      /* never replace a flip the hardware may not have applied yet */
+    int back = g->slot ^ 1;                           /* register slot that is not on screen */
+    uint32_t addr = (uint32_t)(uintptr_t)g->buf[g->di];
     volatile uint32_t *p = g->pdc;
     drain();
     p[(back ? PDC_FB_A_ADDR2 : PDC_FB_A_ADDR1) / 4] = addr;
     if (g->mirror_b) p[(back ? PDC_B_ADDR2 : PDC_B_ADDR1) / 4] = addr;
     p[PDC_FB_SELECT / 4] = (uint32_t)back;            /* takes effect at the next vertical blank */
-    g->shown = back;
-    g->fb.base = g->buf[1 - back];                    /* next frame is drawn into the buffer that was on screen */
-    g->wait_until = gfx_ms() + 19u;                   /* one 60 Hz frame plus margin before the old front is free */
+    g->pend = g->di;
+    g->pend_ready = gfx_ms() + 18u;                   /* one refresh (16.7 ms) plus a millisecond of timer granularity */
 }
 
 fb_t gfx_front_fb(const gfx_t *g)
 {
     fb_t f = g->fb;
-    if (g->buf[0] && g->buf[1]) f.base = g->hwflip ? g->buf[g->shown] : g->buf[0];
+    if (g->buf[1]) f.base = g->hwflip ? g->buf[g->disp] : g->buf[0];
     return f;
+}
+
+/* ---- damage tracking ---- */
+void gfx_dmg_init(gfx_dmg_t *d, int32_t w, int32_t h) { *d = (gfx_dmg_t){ 0 }; d->full_w = w; d->full_h = h; }
+
+int gfx_dmg_collect(gfx_dmg_t *d, int buf, const gfx_rect_t *cur, int n_cur, gfx_rect_t *out)
+{
+    uint32_t f = ++d->frame, slot = f & (GFX_DMG_FRAMES - 1u);
+    if (n_cur > GFX_DMG_RECTS) n_cur = GFX_DMG_RECTS;
+    for (int i = 0; i < n_cur; i++) d->r[slot][i] = cur[i];
+    d->n[slot] = n_cur;
+    uint32_t gen = d->gen[buf];
+    d->gen[buf] = f;
+    int n = 0, full = f - gen >= GFX_DMG_FRAMES;
+    for (uint32_t k = gen + 1; !full && k <= f; k++) {
+        uint32_t s = k & (GFX_DMG_FRAMES - 1u);
+        for (int i = 0; i < d->n[s]; i++) {
+            if (n == GFX_DMG_OUT) { full = 1; break; }
+            out[n++] = d->r[s][i];
+        }
+    }
+    if (full) { out[0] = (gfx_rect_t){ 0, 0, d->full_w, d->full_h }; return 1; }
+    return n;
 }
 
 /* ---- clip ---- */

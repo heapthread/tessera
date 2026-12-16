@@ -54,18 +54,25 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
 {
     fb_t ft = *top_out, fbt = *bot_out;
     static gfx_t gt, gb;
-    uint32_t rng[3][2];
-    rng[0][0] = (uint32_t)(uintptr_t)ft.base;  rng[0][1] = rng[0][0] + ft.stride * ft.width;
-    rng[1][0] = (uint32_t)(uintptr_t)fbt.base; rng[1][1] = rng[1][0] + fbt.stride * fbt.width;
-    uint8_t *sp_t = vram_spare(ft.stride * ft.width, (const uint32_t (*)[2])rng, 2);
-    if (sp_t) { rng[2][0] = (uint32_t)(uintptr_t)sp_t; rng[2][1] = rng[2][0] + ft.stride * ft.width; }
-    uint8_t *sp_b = sp_t ? vram_spare(fbt.stride * fbt.width, (const uint32_t (*)[2])rng, 3) : 0;
+    uint32_t rng[6][2];
+    int nr = 0;
+    rng[nr][0] = (uint32_t)(uintptr_t)ft.base;  rng[nr][1] = rng[nr][0] + ft.stride * ft.width;  nr++;
+    rng[nr][0] = (uint32_t)(uintptr_t)fbt.base; rng[nr][1] = rng[nr][0] + fbt.stride * fbt.width; nr++;
+    /* two spare buffers per screen (triple buffering); fewer if VRAM runs out */
+    uint8_t *spare[4];
+    for (int i = 0; i < 4; i++) {
+        uint32_t sz = (i & 1 ? fbt.stride * fbt.width : ft.stride * ft.width);   /* order: top, bottom, top, bottom */
+        spare[i] = vram_spare(sz, (const uint32_t (*)[2])rng, nr);
+        if (!spare[i]) continue;
+        rng[nr][0] = (uint32_t)(uintptr_t)spare[i]; rng[nr][1] = rng[nr][0] + sz; nr++;
+    }
+    uint8_t *sp_t = spare[0], *sp_b = spare[1], *sp_t2 = spare[2], *sp_b2 = spare[3];
     set_fastmem(&ft, &fbt, fastmem);          /* write-combining screen memory: the big speed-up (see docs/gfx.md) */
     if (!sp_t || !sp_b) {                      /* no VRAM window: draw straight to the screens, nothing else changes */
         gfx_init_single(&gt, &ft); gfx_init_single(&gb, &fbt);
     } else {
-        gfx_init_double(&gt, &ft, (volatile uint32_t *)PDC0_BASE, 1, sp_t, allow_hwflip);
-        gfx_init_double(&gb, &fbt, (volatile uint32_t *)PDC1_BASE, 0, sp_b, allow_hwflip);
+        gfx_init_double(&gt, &ft, (volatile uint32_t *)PDC0_BASE, 1, sp_t, sp_t2, allow_hwflip);
+        gfx_init_double(&gb, &fbt, (volatile uint32_t *)PDC1_BASE, 0, sp_b, sp_b2, allow_hwflip);
     }
     kgfx_top = &gt; kgfx_bot = &gb; gfx_home_active = 1;
 
@@ -75,40 +82,42 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     h.dcache = vm_dcache_on();
     h.fb_addr[0] = (uint32_t)(uintptr_t)ft.base; h.fb_addr[1] = (uint32_t)(uintptr_t)fbt.base;
     h.fb_addr[2] = (uint32_t)(uintptr_t)sp_t; h.fb_addr[3] = (uint32_t)(uintptr_t)sp_b;
+    h.nbuf_top = gt.nbuf;
     h.pool_total = pa_total();
     shown = h;
-    gfx_rect_t last[HOME_MAX_RECTS], cur[HOME_MAX_RECTS], todo[2 * HOME_MAX_RECTS];
-    int n_last = 0, full_n = 2, bot_dirty = 2, bench_pending = 0, quit = 0;
+    gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
+    static gfx_dmg_t dmg;
+    gfx_dmg_init(&dmg, 400, 240);
+    int full_n = 2, bot_dirty = 2, bench_pending = 0, quit = 0;
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0;
+    uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
 
     while (!quit) {
         uint32_t t0 = arm11_ms;
         gfx_begin(&gt);
         uint32_t t1 = arm11_ms;
-        h.wait_ms = t1 - t0;
+        lv_wait = t1 - t0;
         h.ms = t0; h.sec = arm11_sec; h.frame++;
-        if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) { slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches(); }
+        if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) {      /* slowly changing numbers are sampled twice a second so they do not dirty the screen every frame */
+            slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
+            h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
+        }
         if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); bot_dirty = 2; full_n = 2; }
 
         int n = home_dirty_top(&shown, &h, full_n > 0, cur);
-        int m = 0;
-        for (int i = 0; i < n; i++) todo[m++] = cur[i];
-        if (gt.hwflip || !gt.buf[1])           /* the draw target is two frames old with hardware flipping: also redo last frame's damage */
-            for (int i = 0; i < n_last; i++) todo[m++] = last[i];
+        int m = gfx_dmg_collect(&dmg, gt.di, cur, n, todo);   /* what changed since this buffer was last drawn */
         for (int i = 0; i < m; i++) {
             gfx_clip(&gt, todo[i].x, todo[i].y, todo[i].w, todo[i].h);
             home_draw_top(&gt, &h);
         }
         gfx_noclip(&gt);
-        h.dirty_px = area(todo, m);
+        lv_px = area(todo, m);
         uint32_t t2 = arm11_ms;
-        h.draw_ms = t2 - t1;
+        lv_draw = t2 - t1;
         gfx_present_rects(&gt, cur, n);
-        h.present_ms = arm11_ms - t2;
+        lv_pres = arm11_ms - t2;
         shown = h;
-        for (int i = 0; i < n; i++) last[i] = cur[i];
-        n_last = n;
         if (full_n) full_n--;
 
         uint32_t tb = arm11_ms;
@@ -118,7 +127,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
             gfx_present(&gb);
             if (!gb.hwflip) bot_dirty = 0; else bot_dirty--;   /* with flipping both buffers need the new picture */
         }
-        h.bot_ms = arm11_ms - tb;
+        lv_bot = arm11_ms - tb;
 
         uint32_t k = keys(), e = k & ~prev;
         prev = k;
@@ -130,7 +139,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 switch (h.sel) {
                 case HOME_ITEM_SD: quit = 1; break;
                 case HOME_ITEM_MONITOR: {
-                    gfx_begin(&gt); gfx_begin(&gb);                 /* let pending flips finish, then hand over the visible buffers */
+                    gfx_sync(&gt); gfx_sync(&gb);                   /* let pending flips finish, then hand over the visible buffers */
                     fb_t a = gfx_front_fb(&gt), b = gfx_front_fb(&gb);
                     screens_set_front(&a, &b);
                     kgfx_top = 0; kgfx_bot = 0; gfx_home_active = 0;
@@ -160,12 +169,12 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         }
 
         fps_n++;
-        if ((uint32_t)(arm11_ms - fps_t0) >= 1000u) { h.fps = fps_n; fps_n = 0; fps_t0 = arm11_ms; }
-        h.frame_ms = arm11_ms - t0;
-        if (h.frame_ms < 16) thread_sleep(16 - h.frame_ms); else thread_sleep(1);
+        if ((uint32_t)(arm11_ms - fps_t0) >= 1000u) { lv_fps = fps_n; fps_n = 0; fps_t0 = arm11_ms; }
+        lv_frame = arm11_ms - t0;
+        if (lv_frame < 16) thread_sleep(16 - lv_frame); else thread_sleep(1);
     }
 
-    gfx_begin(&gt); gfx_begin(&gb);
+    gfx_sync(&gt); gfx_sync(&gb);
     *top_out = gfx_front_fb(&gt); *bot_out = gfx_front_fb(&gb);
     screens_set_front(top_out, bot_out);
     kgfx_top = 0; kgfx_bot = 0; gfx_home_active = 0;

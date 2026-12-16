@@ -29,6 +29,13 @@ Everything on the ARM11 is strongly ordered, so each VRAM store/load stalls the 
 The home screen shows `DRAW+PRES+WAIT` ms and the redrawn pixel count; the benchmark page includes raw VRAM write/read times.
 Host tests prove that damage-tracked drawing equals a full redraw frame by frame in both present modes.
 
+### Frame pacing (second hardware run: 25 fps)
+The first fix gave 25 fps because double buffering serialises everything: after a flip the old front buffer cannot be reused for one refresh,
+so `wait (~19 ms) + draw + present` per frame. Now each screen is **triple buffered** (two VRAM spares): while one flip is pending the next frame is drawn into the
+third buffer, so drawing overlaps the refresh wait. `gfx_present` never replaces a flip the hardware may not have applied yet (it waits up to one refresh instead),
+the margin is 18 ms (one 16.7 ms refresh plus timer granularity), so the cap is about 55 fps. Because buffers are now up to three frames old, `gfx_dmg_collect`
+returns all damage since the target buffer was last drawn. Slowly changing numbers on the home screen are sampled twice a second so they do not dirty the screen every frame.
+
 ## API summary
 `gfx_fill`, `gfx_fill_alpha`, `gfx_vgradient`, `gfx_hline/vline/frame`, `gfx_round_fill/frame`, `gfx_disc`, `gfx_blit_argb`, `gfx_blit_mask1`,
 `gfx_clip/noclip`, `gfx_text*` (three antialiased proportional fonts: small 11 px, normal 14 px, title 22 px bold; DejaVu Sans, Bitstream Vera licence).

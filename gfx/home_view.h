@@ -10,6 +10,7 @@ enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME
 typedef struct {
     uint32_t ms, sec, frame, fps, frame_ms, present_ms;
     uint32_t wait_ms, draw_ms, bot_ms, dirty_px;   /* last frame: waiting for the old front buffer, drawing, bottom screen, redrawn pixels */
+    int nbuf_top;                          /* 2 = double, 3 = triple buffering of the top screen */
     int fastmem;                           /* framebuffers mapped write-combining */
     int page, sel;
     int32_t top;

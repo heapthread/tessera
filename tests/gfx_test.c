@@ -90,52 +90,60 @@ static void check_gfx(uint32_t fmt)
 
 static void check_double(void)
 {
-    static uint8_t vram[4][400 * 240 * 2];
+    static uint8_t vram[5][400 * 240 * 2];
     uint32_t regs[0x100 / 4] = {0};
     fb_t f = mk(PDC_FMT_RGB565, 400, 240, vram[0]);
-    /* host pointers do not fit the 32-bit address registers: use fake small addresses and translate in the test */
     uint32_t a0 = (uint32_t)(uintptr_t)vram[0];
     regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[0x94 / 4] = a0; regs[0x98 / 4] = a0;
     gfx_t g;
-    gfx_init_double(&g, &f, regs, 1, vram[1], 1);
-    assert(g.hwflip && g.mirror_b && g.fb.base == vram[1]);
+    gfx_init_double(&g, &f, regs, 1, vram[1], vram[2], 1);
+    assert(g.hwflip && g.mirror_b && g.nbuf == 3 && g.fb.base == vram[1]);
     gfx_clear(&g, 0x00FF00);
     now_ms = 100;
     gfx_present(&g);
-    assert(regs[PDC_FB_SELECT / 4] == 1 && g.fb.base == vram[0]);
-    assert(regs[PDC_FB_A_ADDR2 / 4] == (uint32_t)(uintptr_t)vram[1]);       /* truncated on 64-bit hosts: compare low 32 bits */
-    assert(regs[0x98 / 4] == regs[PDC_FB_A_ADDR2 / 4]);
-    uint32_t t = now_ms; gfx_begin(&g); assert(now_ms >= t + 19 - 0 || now_ms >= 119);
+    assert(regs[PDC_FB_SELECT / 4] == 1 && regs[PDC_FB_A_ADDR2 / 4] == (uint32_t)(uintptr_t)vram[1] && regs[0x98 / 4] == regs[PDC_FB_A_ADDR2 / 4]);
+    assert(g.pend == 1);
+    gfx_begin(&g);                                       /* triple buffering: a free buffer exists, no waiting */
+    assert(g.fb.base == vram[2] && now_ms == 100);
     gfx_clear(&g, 0xFF0000);
-    gfx_present(&g);
-    assert(regs[PDC_FB_SELECT / 4] == 0 && regs[PDC_FB_A_ADDR1 / 4] == (uint32_t)(uintptr_t)vram[0] && g.fb.base == vram[1]);
-    fb_t fr = gfx_front_fb(&g); assert(fr.base == vram[0]);
-    /* run-time switch to copy and back, and sel=1 start (front shown through slot 2) */
+    gfx_present(&g);                                     /* must not replace the unsettled flip: waits one refresh first */
+    assert(now_ms >= 118);
+    assert(regs[PDC_FB_SELECT / 4] == 0 && regs[PDC_FB_A_ADDR1 / 4] == (uint32_t)(uintptr_t)vram[2]);
+    gfx_sync(&g);
+    assert(gfx_front_fb(&g).base == vram[2] && g.pend == -1);
+    gfx_begin(&g); assert(g.fb.base != vram[2] && g.di != g.disp);
+    /* double buffering waits in gfx_begin instead */
+    regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[0x94 / 4] = a0; regs[0x98 / 4] = a0; regs[PDC_FB_SELECT / 4] = 0;
+    gfx_init_double(&g, &f, regs, 1, vram[1], 0, 1);
+    assert(g.hwflip && g.nbuf == 2);
+    gfx_present(&g); uint32_t t0 = now_ms; gfx_begin(&g); assert(now_ms >= t0 + 18 - 1 && g.fb.base == vram[0]);
+    /* run-time switch to copy and back */
+    regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[0x94 / 4] = a0; regs[0x98 / 4] = a0; regs[PDC_FB_SELECT / 4] = 0;
+    gfx_init_double(&g, &f, regs, 1, vram[1], vram[2], 1);
     gfx_set_hwflip(&g, 0); assert(!g.hwflip && gfx_front_fb(&g).base == vram[0]);
-    gfx_set_hwflip(&g, 1); assert(g.hwflip && gfx_front_fb(&g).base == vram[0]);
+    gfx_set_hwflip(&g, 1); assert(g.hwflip && gfx_front_fb(&g).base == vram[0] && g.nbuf == 3);
     regs[PDC_FB_A_ADDR1 / 4] = 0x1234; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[PDC_FB_SELECT / 4] = 1;
-    gfx_init_double(&g, &f, regs, 0, vram[1], 1);
-    assert(g.hwflip && g.shown == 1 && g.fb.base == vram[1]);
+    gfx_init_double(&g, &f, regs, 0, vram[1], 0, 1);
+    assert(g.hwflip && g.slot == 1 && g.fb.base == vram[1]);
     gfx_present(&g);
     assert(regs[PDC_FB_SELECT / 4] == 0 && regs[PDC_FB_A_ADDR1 / 4] == (uint32_t)(uintptr_t)vram[1]);
     regs[PDC_FB_A_ADDR1 / 4] = a0; regs[PDC_FB_A_ADDR2 / 4] = a0; regs[PDC_FB_SELECT / 4] = 0;
     regs[0x94 / 4] = a0; regs[0x98 / 4] = a0;
     /* front address does not match what the hardware shows -> copy mode */
     regs[PDC_FB_A_ADDR1 / 4] = 0x4444;
-    gfx_init_double(&g, &f, regs, 0, vram[1], 1); assert(!g.hwflip);
+    gfx_init_double(&g, &f, regs, 0, vram[1], 0, 1); assert(!g.hwflip);
     regs[PDC_FB_A_ADDR1 / 4] = a0;
     /* different right-eye address -> copy mode */
     regs[0x94 / 4] = 0x2222;
-    gfx_init_double(&g, &f, regs, 1, vram[2], 1);
+    gfx_init_double(&g, &f, regs, 1, vram[3], 0, 1);
     assert(!g.hwflip && !strcmp(g.mode, "COPY"));
     gfx_clear(&g, 0x0000FF); gfx_present(&g);
     gfx_t front; gfx_init_single(&front, &f);
     assert(gfx_getpixel(&front, 3, 3) == gfx_getpixel(&g, 3, 3) && (gfx_getpixel(&front, 3, 3) & 0xFF) > 200);
     /* bottom screen ignores B */
-    regs[0x94 / 4] = 0x2222;
-    gfx_init_double(&g, &f, regs, 0, vram[3], 1);
+    gfx_init_double(&g, &f, regs, 0, vram[3], 0, 1);
     assert(g.hwflip && !g.mirror_b);
-    gfx_init_double(&g, &f, regs, 0, vram[3], 0);
+    gfx_init_double(&g, &f, regs, 0, vram[3], 0, 0);
     assert(!g.hwflip);
 }
 
@@ -148,9 +156,9 @@ static void state_at(home_t *h, int f)
     h->bot_ms = (uint32_t)(f % 2);
 }
 
-static void check_damage(int hw)
+static void check_damage(int hw, int tri)
 {
-    static uint8_t va[400 * 240 * 2], vb[400 * 240 * 2], ref[400 * 240 * 2];
+    static uint8_t va[400 * 240 * 2], vb[400 * 240 * 2], vc[400 * 240 * 2], ref[400 * 240 * 2];
     uint32_t regs[0x100 / 4] = {0};
     fb_t f = mk(PDC_FMT_RGB565, 400, 240, va);
     uint32_t a0 = (uint32_t)(uintptr_t)va;
@@ -158,27 +166,29 @@ static void check_damage(int hw)
     gfx_t g, full; fb_t fr = mk(PDC_FMT_RGB565, 400, 240, ref); gfx_init_single(&full, &fr);
     home_t h, shown; memset(&h, 0, sizeof h);
     h.mode_top = hw ? "HW FLIP" : "COPY"; h.mode_bot = "COPY"; h.pool_total = 4096; state_at(&h, 0);
-    gfx_init_double(&g, &f, regs, 1, vb, hw);
+    gfx_init_double(&g, &f, regs, 1, vb, tri ? vc : 0, hw);
     assert(g.hwflip == hw);
-    gfx_rect_t last[HOME_MAX_RECTS], cur[HOME_MAX_RECTS], todo[2 * HOME_MAX_RECTS];
-    int n_last = 0, full_n = 2;
+    gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
+    gfx_dmg_t dmg; gfx_dmg_init(&dmg, 400, 240);
+    int full_n = 2;
     shown = h;
-    for (int fr_i = 0; fr_i < 90; fr_i++) {
+    for (int fr_i = 0; fr_i < 120; fr_i++) {
         state_at(&h, fr_i);
         if (fr_i == 30) h.page = HOME_PAGE_GFX;
         if (fr_i == 50) h.page = HOME_PAGE_ABOUT;
         if (fr_i == 70) { h.page = HOME_PAGE_MENU; ui_theme = &ui_theme_light; full_n = 2; }
         gfx_begin(&g);
-        int n = home_dirty_top(&shown, &h, full_n > 0, cur), m = 0;
-        for (int i = 0; i < n; i++) todo[m++] = cur[i];
-        if (g.hwflip) for (int i = 0; i < n_last; i++) todo[m++] = last[i];
+        int n = home_dirty_top(&shown, &h, full_n > 0, cur);
+        int m = gfx_dmg_collect(&dmg, g.di, cur, n, todo);
         for (int i = 0; i < m; i++) { gfx_clip(&g, todo[i].x, todo[i].y, todo[i].w, todo[i].h); home_draw_top(&g, &h); }
         gfx_noclip(&g);
         gfx_present_rects(&g, cur, n);
-        shown = h; memcpy(last, cur, sizeof last); n_last = n; if (full_n) full_n--;
+        shown = h; if (full_n) full_n--;
         home_draw_top(&full, &h);
+        gfx_sync(&g);
         fb_t scr = gfx_front_fb(&g);
         assert(memcmp(scr.base, ref, sizeof ref) == 0);
+        if (fr_i % 3 == 2) now_ms += 40;                  /* sometimes frames come slower than a refresh */
     }
     ui_theme = &ui_theme_dark;
 }
@@ -224,7 +234,7 @@ int main(int argc, char **argv)
     check_fill_vs_put(PDC_FMT_RGBA8); check_fill_vs_put(PDC_FMT_RGB8); check_fill_vs_put(PDC_FMT_RGB565);
     check_gfx(PDC_FMT_RGBA8); check_gfx(PDC_FMT_RGB8); check_gfx(PDC_FMT_RGB565);
     check_double();
-    check_damage(1); check_damage(0);
+    check_damage(1, 1); check_damage(1, 0); check_damage(0, 0);
     render_all(argc > 1 ? argv[1] : "build");
     printf("GFXHASH %08X\n", gfx_selftest_hash(scratch_mem));
     puts("gfx_test ok");

@@ -89,10 +89,10 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     static gfx_dmg_t dmg, dmgb;
     gfx_dmg_init(&dmg, 400, 240);
     gfx_dmg_init(&dmgb, 320, 240);
-    h.vsync = gt.vsync;
+    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code;
     home_t shown_b = h;
     int full_n = 1, full_b = 1, bench_pending = 0, quit = 0;
-    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0;
+    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
 
@@ -100,11 +100,11 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         uint32_t t0 = arm11_ms;
         if (last_t0) {                                              /* frame interval statistics (60 Hz = 16.7 ms) */
             uint32_t iv = t0 - last_t0;
-            if (iv > w_max) w_max = iv;
-            if (iv >= 19u) late++;
+            if (iv > w_max) { w_max = iv; wf_d = lv_draw; wf_b = lv_bot; wf_p = lv_pres; }   /* components of the frame that just ended */
+            if (iv >= 19u) { late++; if (lv_draw + lv_bot >= 14u) late_heavy++; }
         }
         last_t0 = t0;
-        if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; w_max = 0; }
+        if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; h.wf_draw = wf_d; h.wf_bot = wf_b; h.wf_pres = wf_p; w_max = 0; }
         gfx_begin(&gt);
         uint32_t t1 = arm11_ms;
         lv_wait = t1 - t0;
@@ -112,7 +112,8 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) {      /* slowly changing numbers are sampled twice a second so they do not dirty the screen every frame */
             slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
             h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
-            h.late = late; h.vsync = gt.vsync;
+            h.late = late; h.late_heavy = late_heavy; h.vsync = gt.method; h.vsync_bot = gb.method;
+            h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.fallbacks_top = gt.fallbacks; h.fallbacks_bot = gb.fallbacks;
         }
         if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); full_b = 1; full_n = 1; }
         home_scroll(&h);
@@ -172,7 +173,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 case HOME_ITEM_PRESENT: {
                     int to_hw = !gt.hwflip;
                     gfx_set_hwflip(&gt, to_hw); gfx_set_hwflip(&gb, to_hw);
-                    h.mode_top = gt.mode; h.mode_bot = gb.mode; h.vsync = gt.vsync; full_n = 1; full_b = 1;
+                    h.mode_top = gt.mode; h.mode_bot = gb.mode; h.vsync = gt.method; h.vsync_bot = gb.method; full_n = 1; full_b = 1;
                     break;
                 }
                 case HOME_ITEM_FASTMEM:
@@ -180,9 +181,9 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                     full_n = 1; full_b = 1;
                     break;
                 case HOME_ITEM_VSYNC:
-                    gfx_vsync_allowed = !gt.vsync;
+                    gfx_vsync_allowed = !gt.method;
                     gfx_set_vsync(&gt, gfx_vsync_allowed); gfx_set_vsync(&gb, gfx_vsync_allowed);
-                    h.vsync = gt.vsync; full_n = 1; full_b = 1;
+                    h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; full_n = 1; full_b = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
                 }

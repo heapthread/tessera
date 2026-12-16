@@ -47,6 +47,12 @@ returns all damage since the target buffer was last drawn. Slowly changing numbe
   The REDRAW row ends in `VS` (vblank polled) or `TM` (timed).
 Full-screen changes (page switches, theme) still repaint a whole screen in one frame and may show as one late frame.
 
+### Fourth hardware run: 55 idle, 391 late frames in 68 s
+55 fps = 18.2 ms per frame, exactly the timed fallback: the VBlank *flag* probe had failed. 3dbrew says the status bits only latch when the VBlank mask (PDC 0x74 bit 9) is clear.
+Now two indicators are probed in order, each with a harmless test flip: (1) PDC 0x78 bit 4, "currently displaying framebuffer", which follows `select` at the next vblank, no configuration needed;
+(2) the VBlank flag, after clearing the mask bit. About (bottom screen) shows the method, probe code and fallbacks for both screens, late frames split into "heavy" (draw+bottom >= 14 ms) and others,
+and the components of the worst frame. Top card suffix: V4 = bit 4, VF = flag, TM = timed.
+
 ## API summary
 `gfx_fill`, `gfx_fill_alpha`, `gfx_vgradient`, `gfx_hline/vline/frame`, `gfx_round_fill/frame`, `gfx_disc`, `gfx_blit_argb`, `gfx_blit_mask1`,
 `gfx_clip/noclip`, `gfx_text*` (three antialiased proportional fonts: small 11 px, normal 14 px, title 22 px bold; DejaVu Sans, Bitstream Vera licence).

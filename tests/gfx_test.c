@@ -10,20 +10,28 @@
 #include "hw/lcd.h"
 
 static uint32_t now_ms;
-/* fake PDC vblank flag: set every 17 ms of fake time while fake_regs is attached; write-1-to-clear unless fake_sticky */
-static uint32_t *fake_regs; static int fake_sticky; static uint32_t fake_period = 17;
+/* fake PDC: every 17 ms of fake time a "vblank" happens: it applies the requested select to bit 4 (if fake_bit4) and sets the
+ * VBlank status flag, bit 17 (if fake_flag). Writing bit 17 acknowledges (clears) it unless fake_sticky. */
+static uint32_t *fake_regs; static int fake_bit4, fake_flag, fake_sticky, fake_pend; static uint32_t fake_period = 17;
 uint32_t gfx_ms(void) { return now_ms; }
 void gfx_sleep_ms(uint32_t ms)
 {
     uint32_t t = now_ms + (ms ? ms : 1);
-    if (fake_regs) for (uint32_t m = now_ms + 1; m <= t; m++) if (m % fake_period == 0) fake_regs[0x78 / 4] |= 1u << 17;
+    if (fake_regs) for (uint32_t m = now_ms + 1; m <= t; m++) if (m % fake_period == 0) {
+        if (fake_bit4) fake_regs[0x78 / 4] = (fake_regs[0x78 / 4] & ~0x10u) | ((uint32_t)fake_pend << 4);
+        if (fake_flag) fake_regs[0x78 / 4] |= 1u << 17;
+    }
     now_ms = t;
 }
 static void fake_write(volatile uint32_t *regs, uint32_t off, uint32_t v)
 {
-    if (off == 0x78) { uint32_t cur = regs[off / 4]; regs[off / 4] = (v & 1u) | (cur & (1u << 17) & ~(fake_sticky ? 0u : v)); }
-    else regs[off / 4] = v;
+    if (off == 0x78) {
+        uint32_t cur = regs[off / 4];
+        fake_pend = (int)(v & 1u);
+        regs[off / 4] = (v & 1u) | (cur & 0x10u) | (cur & (1u << 17) & ~(fake_sticky ? 0u : v));
+    } else regs[off / 4] = v;
 }
+
 uint32_t gfx_selftest_hash(uint8_t *scratch);
 
 static fb_t mk(uint32_t fmt, uint32_t w, uint32_t h, uint8_t *mem)
@@ -261,37 +269,59 @@ static void render_all(const char *dir)
 
 static uint8_t scratch_mem[400 * 240 * 3 + 320 * 240 * 2] __attribute__((aligned(4)));
 
+static void vs_reset(uint32_t *regs, uint32_t a0)
+{
+    memset(regs, 0, 0x100); regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0;
+    fake_pend = 0;
+}
+
+static void run_frames(gfx_t *g, int n, uint32_t *elapsed)
+{
+    uint32_t t0 = now_ms;
+    for (int i = 0; i < n; i++) { gfx_begin(g); gfx_clear(g, (uint32_t)i * 0x010203u); gfx_present(g); }
+    *elapsed = now_ms - t0;
+}
+
 static void check_vsync(void)
 {
     static uint8_t va[400 * 240 * 2], vb[400 * 240 * 2], vc[400 * 240 * 2];
-    uint32_t regs[0x100 / 4] = {0};
+    uint32_t regs[0x100 / 4];
     fb_t f = mk(PDC_FMT_RGB565, 400, 240, va);
-    uint32_t a0 = (uint32_t)(uintptr_t)va;
-    regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0;
+    uint32_t a0 = (uint32_t)(uintptr_t)va, el;
     gfx_pdc_write_hook = fake_write; fake_regs = regs;
     gfx_t g;
-    /* working flag: probe succeeds and presenting locks to it: one flip per refresh, no waiting beyond that */
+    /* 1. "displayed framebuffer" bit works: method 1, one flip per refresh, 100 frames in 100 refreshes (60 fps) */
+    vs_reset(regs, a0); fake_bit4 = 1; fake_flag = 0; fake_sticky = 0;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
-    assert(g.hwflip && g.vsync);
-    uint32_t t0 = now_ms;
-    for (int i = 0; i < 100; i++) { gfx_begin(&g); gfx_clear(&g, (uint32_t)i * 0x010203u); gfx_present(&g); }
-    uint32_t el = now_ms - t0;
-    assert(el >= 99 * 17 && el <= 101 * 17 + 3);          /* 100 frames in 100 refreshes (60 fps) */
-    /* sticky flag (acknowledge does not clear it): probe must reject it and fall back to timing */
-    fake_sticky = 1; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 1u << 17;
+    assert(g.hwflip && g.method == 1 && g.probe_code == 10);
+    run_frames(&g, 100, &el);
+    assert(el >= 99 * 17 && el <= 101 * 17 + 3);
+    /* 2. only the VBlank flag works: method 2 (bit 4 probe fails first) */
+    vs_reset(regs, a0); fake_bit4 = 0; fake_flag = 1;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
-    assert(g.hwflip && !g.vsync);
-    /* flag that never comes: probe rejects */
-    fake_sticky = 0; fake_regs = 0; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 0;
+    assert(g.hwflip && g.method == 2 && g.probe_code == 20);
+    run_frames(&g, 100, &el);
+    assert(el >= 99 * 17 && el <= 101 * 17 + 3);
+    /* 3. neither works, or the flag is sticky: timed fallback, 18 ms per frame, still correct */
+    vs_reset(regs, a0); fake_bit4 = 0; fake_flag = 0;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
-    assert(g.hwflip && !g.vsync);
-    /* flag that stops working later: settle falls back to timing instead of hanging */
-    fake_regs = regs; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 0;
+    assert(g.hwflip && g.method == 0 && g.probe_code == 1222);
+    run_frames(&g, 20, &el); assert(el >= 19 * 18);
+    vs_reset(regs, a0); fake_flag = 1; fake_sticky = 1; regs[0x78 / 4] = 1u << 17;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
-    assert(g.vsync);
-    fake_regs = 0;
-    gfx_begin(&g); gfx_present(&g); gfx_begin(&g); gfx_present(&g);
-    assert(!g.vsync);
+    assert(g.method == 0 && g.probe_code == 1221);
+    /* 4. indicator that stops working later: falls back to timing instead of hanging */
+    vs_reset(regs, a0); fake_bit4 = 1; fake_flag = 0; fake_sticky = 0;
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.method == 1);
+    fake_bit4 = 0;
+    run_frames(&g, 3, &el);
+    assert(g.method == 0 && g.fallbacks == 1);
+    /* 5. disabled */
+    vs_reset(regs, a0); fake_bit4 = 1; gfx_vsync_allowed = 0;
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.method == 0 && g.probe_code == 0);
+    gfx_vsync_allowed = 1;
     gfx_pdc_write_hook = 0; fake_regs = 0;
 }
 

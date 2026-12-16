@@ -11,7 +11,10 @@ typedef struct {
     uint32_t ms, sec, frame, fps, frame_ms, present_ms;
     uint32_t wait_ms, draw_ms, bot_ms, dirty_px;   /* last frame: waiting for the old front buffer, drawing, bottom screen, redrawn pixels */
     uint32_t worst_ms, late;               /* worst frame interval over the last 2 s; frames since start that took >= 19 ms */
-    int vsync;                             /* top screen: flips confirmed by the polled VBlank flag */
+    int vsync;                             /* top screen: how flips are confirmed: 0 timed, 1 PDC bit 4, 2 VBlank flag */
+    int vsync_bot, probe_top, probe_bot;   /* diagnostics, see gfx.c probe codes */
+    uint32_t fallbacks_top, fallbacks_bot, late_heavy;   /* late_heavy: late frames in which draw+bottom took 14 ms or more */
+    uint32_t wf_draw, wf_bot, wf_pres;     /* components of the worst frame of the last 2 s */
     int nbuf_top;                          /* 2 = double, 3 = triple buffering of the top screen */
     int fastmem;                           /* framebuffers mapped write-combining */
     int page, sel;

@@ -7,7 +7,7 @@
 #define PDC_VIRQ    0x40u        /* 3dbrew: V interrupt timing (read for diagnostics only) */
 
 int gfx_vsync_allowed = 1;
-int gfx_opt_fasttext = 0;   /* 1: text565 fast path (0cc54dd), default off = 2fb64e1 behaviour */
+int gfx_opt_fasttext = 1;   /* 1: text565 fast path (0cc54dd), default off = 2fb64e1 behaviour */
 int gfx_opt_settle2 = 1;    /* 1: VCount settle accepts one refresh as done (0cc54dd) */
 
 /* ---- per-primitive profiling: time spent inside the outermost primitive call, by kind (microseconds, see gfx_us) ---- */
@@ -209,8 +209,7 @@ static void settle(gfx_t *g)
             g->vc_last = v;
             if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }
         } else if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 0) {   /* a slow frame can skip over the wrap: after one refresh it has certainly happened */
-            done = 1;
-            if (v == g->vc_last) { g->method = 0; g->fallbacks++; }   /* counter not moving at all: stop trusting it */
+            done = 1;                                    /* a counter that really stands still degrades to the 18 ms timed wait by itself */
         }
         if (gfx_opt_settle2) g->vc_last = v;
     } else if (g->method == 1) {
@@ -551,6 +550,12 @@ int32_t gfx_text_width(const gfx_font_t *f, const char *s)
 
 void gfx_text_bg(gfx_t *g, uint32_t rgb) { g->use_bg = 1; g->text_bg = rgb; }
 void gfx_text_bg_off(gfx_t *g) { g->use_bg = 0; }
+void gfx_text_grad(gfx_t *g, uint32_t top, uint32_t bottom, int32_t y0, int32_t h)
+{
+    uint32_t inv = 0, rem = 255u << 16, hh = (uint32_t)(h > 0 ? h : 1);        /* 255 * 65536 / h by bit-serial division */
+    for (int bit = 23; bit >= 0; bit--) { if ((hh << bit) <= rem) { rem -= hh << bit; inv |= 1u << bit; } }
+    g->use_bg = 2; g->gr_top = top; g->gr_bot = bottom; g->gr_inv = inv; g->gr_y0 = y0;
+}
 
 /* RGB565 text on a flat known background (gfx_text_bg): no VRAM reads, no per-pixel format switch, 5-bit alpha blend of the packed
  * colours (green split from red/blue with the 0x07E0F81F mask), halfword stores down each column (a column is contiguous in memory). */
@@ -587,6 +592,11 @@ int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t r
 {
     PROF(3);
     int32_t base = y + f->ascent;
+    if (g->use_bg == 2) {
+        int32_t yc = y + f->height / 2 - g->gr_y0; if (yc < 0) yc = 0;
+        uint32_t a = ((uint32_t)yc * g->gr_inv) >> 16; if (a > 255) a = 255;
+        g->text_bg = gfx_mix(g->gr_top, g->gr_bot, a);
+    }
     if (gfx_opt_fasttext && g->use_bg && g->fb.format == PDC_FMT_RGB565) return text565(g, f, x, base, rgb, s);
     for (; *s; s++) {
         const gfx_glyph_t *gl = glyph(f, (unsigned char)*s);

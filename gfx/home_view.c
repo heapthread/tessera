@@ -1,6 +1,6 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: on", "Reset counters", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: on", "New settle: on", "Reset counters", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
@@ -57,9 +57,9 @@ void home_draw_top(gfx_t *g, const home_t *h)
         gfx_fill_alpha(g, 300, 40, 84, 44, 0xFFFFFF, 90);
         gfx_text(g, SM, 306, 56, t->text, "ALPHA 35%");
         /* three font sizes */
-        gfx_text(g, TT, 12, 94, t->text, "Title 22px Aa 0123");
-        gfx_text(g, NM, 12, 124, t->text, "Normal 14px: The quick brown fox jumps");
-        gfx_text(g, SM, 12, 144, t->dim, "Small 11px: over the lazy dog 0123456789 !?#%&()");
+        ui_text(g, TT, 12, 94, t->text, "Title 22px Aa 0123");
+        ui_text(g, NM, 12, 124, t->text, "Normal 14px: The quick brown fox jumps");
+        ui_text(g, SM, 12, 144, t->dim, "Small 11px: over the lazy dog 0123456789 !?#%&()");
         /* round shapes */
         for (int i = 0; i < 4; i++) {
             gfx_round_fill(g, 12 + i * 52, 166, 46, 30, 4 + i * 3, i & 1 ? t->accent : t->panel_hi);
@@ -73,23 +73,23 @@ void home_draw_top(gfx_t *g, const home_t *h)
     }
     if (h->page == HOME_PAGE_ABOUT) {
         logo(g, 20, 48, 0);
-        gfx_text(g, TT, 132, 44, t->text, "Tessera");
-        gfx_text(g, NM, 132, 76, t->dim, "A bare-metal OS for the 3DS");
-        gfx_text(g, SM, 132, 100, t->text, "Boots from the SD card via a .firm file.");
-        gfx_text(g, SM, 132, 116, t->text, "Never writes to NAND.");
-        gfx_text(g, SM, 132, 132, t->text, "Preemptive kernel, SD + FAT/exFAT, gfx.");
-        gfx_text(g, SM, 20, 160, t->dim, "Font: DejaVu Sans (Bitstream Vera licence).");
-        gfx_text(g, SM, 20, 176, t->dim, "Next: M6 launcher shell and ELF loader.");
+        ui_text(g, TT, 132, 44, t->text, "Tessera");
+        ui_text(g, NM, 132, 76, t->dim, "A bare-metal OS for the 3DS");
+        ui_text(g, SM, 132, 100, t->text, "Boots from the SD card via a .firm file.");
+        ui_text(g, SM, 132, 116, t->text, "Never writes to NAND.");
+        ui_text(g, SM, 132, 132, t->text, "Preemptive kernel, SD + FAT/exFAT, gfx.");
+        ui_text(g, SM, 20, 160, t->dim, "Font: DejaVu Sans (Bitstream Vera licence).");
+        ui_text(g, SM, 20, 176, t->dim, "Next: M6 launcher shell and ELF loader.");
         return;
     }
     logo(g, 18, 44, 0);   /* static: an animated logo kept the top screen redrawing every frame */
-    gfx_text(g, TT, 130, 40, t->text, "Tessera");
-    gfx_text(g, NM, 130, 70, t->dim, "custom OS for the Nintendo 3DS");
+    ui_text(g, TT, 130, 40, t->text, "Tessera");
+    ui_text(g, NM, 130, 70, t->dim, "custom OS for the Nintendo 3DS");
     int32_t bx = 130;
     b[0] = 0; ui_cat(b, sizeof b, "D-CACHE "); ui_cat(b, sizeof b, h->dcache ? "ON" : "OFF");
     ui_badge(g, bx, 96, b, h->dcache ? t->good : t->warn); bx += gfx_text_width(SM, b) + 18;
     ui_badge(g, bx, 96, h->mode_top, t->accent);
-    gfx_text(g, SM, 130, 120, t->dim, "UP/DOWN + A on the bottom screen");
+    ui_text(g, SM, 130, 120, t->dim, "UP/DOWN + A on the bottom screen");
 
     /* three info cards */
     ui_panel(g, 12, 150, 122, 80, 0);
@@ -128,10 +128,10 @@ static void prof_line(gfx_t *g, int32_t x, int32_t y, const char *name, const ui
     for (int i = 0; i < GFX_PROF_N; i++) sum += p[i];
     b[0] = 0; ui_cat(b, sizeof b, name); ui_cat(b, sizeof b, " WORST "); tenths(b, sizeof b, p[GFX_PROF_N]); ui_cat(b, sizeof b, " MS  RECTS "); ui_catu(b, sizeof b, p[GFX_PROF_N + 1]);
     ui_cat(b, sizeof b, "  "); ui_catu(b, sizeof b, p[GFX_PROF_N + 2]); ui_cat(b, sizeof b, " KPX");
-    gfx_text(g, &gfx_font_small, x, y, t->text, b);
+    ui_text(g, &gfx_font_small, x, y, t->text, b);
     b[0] = 0; ui_cat(b, sizeof b, "FILL "); tenths(b, sizeof b, p[0]); ui_cat(b, sizeof b, " GRAD "); tenths(b, sizeof b, p[1]); ui_cat(b, sizeof b, " RND "); tenths(b, sizeof b, p[2]);
     ui_cat(b, sizeof b, " TXT "); tenths(b, sizeof b, p[3]); ui_cat(b, sizeof b, " IMG "); tenths(b, sizeof b, p[4]);
-    gfx_text(g, &gfx_font_small, x, y + 13, t->dim, b);
+    ui_text(g, &gfx_font_small, x, y + 13, t->dim, b);
     (void)sum;
 }
 
@@ -142,52 +142,52 @@ void home_draw_bottom(gfx_t *g, home_t *h)
     ui_background(g);
     if (h->page == HOME_PAGE_GFX) {
         ui_titlebar(g, "Benchmark", "A: run again   B: back");
-        static const char *const names[HOME_BENCH_N] = { "20 full-screen fills", "4 full-screen alpha fills", "60 lines of text", "50 ARGB blits (64x64)", "10 full gradients", "Raw write 288 KB x4", "Raw read 72 KB" };
+        static const char *const names[HOME_BENCH_N] = { "20 full-screen fills", "4 full-screen alpha fills", "60 lines of text", "50 ARGB blits (64x64)", "10 full gradients", "VRAM word write 288 KB x4", "VRAM read 72 KB", "VRAM burst (stm) 288 KB x4", "RAM word write 288 KB x4" };
         for (int i = 0; i < HOME_BENCH_N; i++) {
-            int32_t y = 36 + i * 24;
-            ui_panel(g, 10, y, 300, 21, 0);
+            int32_t y = 33 + i * 19;
+            ui_panel(g, 10, y, 300, 17, 0);
             gfx_text_bg(g, t->panel);
-            gfx_text(g, NM, 18, y + 2, t->text, names[i]);
+            gfx_text(g, SM, 18, y + 2, t->text, names[i]);
             b[0] = 0;
             if (h->bench_valid) { ui_catu(b, sizeof b, h->bench[i]); ui_cat(b, sizeof b, " ms"); } else ui_cat(b, sizeof b, "...");
-            gfx_text_right(g, NM, 302, y + 2, h->bench_valid ? t->good : t->dim, b);
+            gfx_text_right(g, SM, 302, y + 2, h->bench_valid ? t->good : t->dim, b);
             gfx_text_bg_off(g);
         }
-        gfx_text(g, SM, 12, 208, t->dim, h->fastmem ? "VRAM is write-combining. Lower is better." : "VRAM is strongly ordered. Lower is better.");
-        gfx_text(g, SM, 12, 224, t->dim, h->bench_valid ? "Photograph this screen to compare builds." : "Running...");
+        ui_text(g, SM, 12, 212, t->dim, h->fastmem ? "VRAM is write-combining. Lower is better." : "VRAM is strongly ordered. Lower is better.");
+        ui_text(g, SM, 12, 226, t->dim, h->bench_valid ? "Photograph this screen to compare builds." : "Running...");
         return;
     }
     if (h->page == HOME_PAGE_ABOUT) {
         ui_titlebar(g, "About", "B: back");
         static const char *const syn[4] = { "TIMED", "BIT4", "?", "VCNT" };
-        gfx_text(g, NM, 12, 34, t->text, "Screens");
+        ui_text(g, NM, 12, 34, t->text, "Screens");
         b[0] = 0; ui_cat(b, sizeof b, "TOP 400x240 "); ui_cat(b, sizeof b, h->mode_top); ui_cat(b, sizeof b, " x"); ui_catu(b, sizeof b, (uint32_t)h->nbuf_top);
         ui_cat(b, sizeof b, " SYNC "); ui_cat(b, sizeof b, syn[h->vsync & 3]); ui_cat(b, sizeof b, " ("); ui_catu(b, sizeof b, (uint32_t)h->probe_top); ui_cat(b, sizeof b, ")");
-        gfx_text(g, SM, 12, 52, t->dim, b);
+        ui_text(g, SM, 12, 52, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "BOT 320x240 "); ui_cat(b, sizeof b, h->mode_bot);
         ui_cat(b, sizeof b, " SYNC "); ui_cat(b, sizeof b, syn[h->vsync_bot & 3]); ui_cat(b, sizeof b, " ("); ui_catu(b, sizeof b, (uint32_t)h->probe_bot); ui_cat(b, sizeof b, ")");
-        gfx_text(g, SM, 12, 65, t->dim, b);
-        gfx_text(g, NM, 12, 84, t->text, "Frame statistics");
+        ui_text(g, SM, 12, 65, t->dim, b);
+        ui_text(g, NM, 12, 84, t->text, "Frame statistics");
         b[0] = 0; ui_cat(b, sizeof b, "LATE "); ui_catu(b, sizeof b, h->late); ui_cat(b, sizeof b, " MISSED "); ui_catu(b, sizeof b, h->missed); ui_cat(b, sizeof b, " HEAVY "); ui_catu(b, sizeof b, h->late_heavy);
         ui_cat(b, sizeof b, " FB "); ui_catu(b, sizeof b, h->fallbacks_top); ui_cat(b, sizeof b, "/"); ui_catu(b, sizeof b, h->fallbacks_bot);
-        gfx_text(g, SM, 12, 102, t->dim, b);
+        ui_text(g, SM, 12, 102, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "WORST "); ui_catu(b, sizeof b, h->worst_ms); ui_cat(b, sizeof b, " MS = DRAW "); ui_catu(b, sizeof b, h->wf_draw);
         ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->wf_bot); ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->wf_pres);
-        gfx_text(g, SM, 12, 115, t->dim, b);
+        ui_text(g, SM, 12, 115, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "MS <=16:"); ui_catu(b, sizeof b, h->hist[0]); ui_cat(b, sizeof b, " 17:"); ui_catu(b, sizeof b, h->hist[1]); ui_cat(b, sizeof b, " 18:"); ui_catu(b, sizeof b, h->hist[2]);
         ui_cat(b, sizeof b, " 19:"); ui_catu(b, sizeof b, h->hist[3]); ui_cat(b, sizeof b, " 20-24:"); ui_catu(b, sizeof b, h->hist[4]); ui_cat(b, sizeof b, " 25+:"); ui_catu(b, sizeof b, h->hist[5]);
-        gfx_text(g, SM, 12, 128, t->dim, b);
+        ui_text(g, SM, 12, 128, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "MISS "); ui_catu(b, sizeof b, h->miss[0]); ui_cat(b, sizeof b, "MS W "); ui_catu(b, sizeof b, h->miss[1]); ui_cat(b, sizeof b, " T "); ui_catu(b, sizeof b, h->miss[2]);
         ui_cat(b, sizeof b, " B "); ui_catu(b, sizeof b, h->miss[3]); ui_cat(b, sizeof b, " P "); ui_catu(b, sizeof b, h->miss[4]); ui_cat(b, sizeof b, " CPU "); ui_catu(b, sizeof b, h->miss[5]);
         ui_cat(b, sizeof b, " SW "); ui_catu(b, sizeof b, h->miss[6]); ui_cat(b, sizeof b, " PRE "); ui_catu(b, sizeof b, h->preempted);
-        gfx_text(g, SM, 12, 138, t->dim, b);
+        ui_text(g, SM, 12, 138, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "VCOUNT MAX "); ui_catu(b, sizeof b, h->vmax); ui_cat(b, sizeof b, "  VIRQ LINE "); ui_catu(b, sizeof b, h->vline);
-        gfx_text(g, SM, 12, 151, t->dim, b);
+        ui_text(g, SM, 12, 151, t->dim, b);
         prof_line(g, 12, 168, "BOT", h->pf_b);
         prof_line(g, 12, 194, "TOP", h->pf_t);
         b[0] = 0; ui_cat(b, sizeof b, "BUILD "); ui_cat(b, sizeof b, h->build ? h->build : "-"); ui_cat(b, sizeof b, "   FAST TEXT "); ui_cat(b, sizeof b, gfx_opt_fasttext ? "ON" : "OFF");
         ui_cat(b, sizeof b, "  SETTLE "); ui_cat(b, sizeof b, gfx_opt_settle2 ? "NEW" : "OLD");
-        gfx_text(g, SM, 12, 222, t->dim, b);
+        ui_text(g, SM, 12, 222, t->dim, b);
         return;
     }
     ui_titlebar(g, "Home", "A: open");
@@ -204,11 +204,20 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         ptr[i] = items[i];
     }
     ui_list(g, 10, 38, 300, 34, 5, ptr, HOME_ITEM_COUNT, h->sel, &h->top);
-    gfx_text_center(g, SM, 0, 214, 320, t->dim, "UP/DOWN move   A open");
+    gfx_text_grad(g, t->bg_top, t->bg_bot, 0, (int32_t)g->fb.height); gfx_text_center(g, SM, 0, 214, 320, t->dim, "UP/DOWN move   A open"); gfx_text_bg_off(g);
 }
 
 /* ---- benchmark ---- */
 static uint32_t bench_img[64 * 64];
+
+static void burst_write(volatile uint32_t *p, uint32_t blocks)
+{
+#ifdef __arm__
+    __asm__ volatile("1: stmia %0!, {r4-r11}\n\tsubs %1, %1, #1\n\tbne 1b" : "+r"(p), "+r"(blocks) : : "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "memory", "cc");
+#else
+    for (uint32_t i = 0; i < blocks * 8; i++) p[i] = 0x55AA55AAu + i;
+#endif
+}
 
 void home_bench(gfx_t *g, home_t *h)
 {
@@ -238,6 +247,14 @@ void home_bench(gfx_t *g, home_t *h)
         t0 = gfx_ms();
         for (uint32_t i = 0; i < w >> 2; i++) sum += m[i];
         h->bench[6] = gfx_ms() - t0 + (sum == 0x12345678u);
+        uint32_t blocks = w >> 3;       /* 8 words per store-multiple: a burst the write buffer can forward as one transfer */
+        volatile uint32_t *q = (volatile uint32_t *)(void *)g->fb.base;
+        t0 = gfx_ms();
+        for (int k = 0; k < 4; k++) { q = (volatile uint32_t *)(void *)g->fb.base; burst_write(q, blocks); }
+        h->bench[7] = gfx_ms() - t0;
+        t0 = gfx_ms();
+        for (int k = 0; k < 4 * 18; k++) for (uint32_t i = 0; i < 64 * 64; i++) ((volatile uint32_t *)bench_img)[i] = 0x55AA55AAu + i;
+        h->bench[8] = gfx_ms() - t0;
     }
     h->bench_valid = 1;
 }

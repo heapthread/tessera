@@ -311,7 +311,7 @@ static void check_vsync(void)
     assert(g.method == 3);
     fake_vc = 0; regs[0x54 / 4] = 7;
     run_frames(&g, 3, &el);
-    assert(g.method == 0 && g.fallbacks == 1);
+    assert(g.method == 3 && g.fallbacks == 0);   /* a dead counter just degrades to the timed wait */
     /* 5. disabled */
     vs_reset(regs, a0); fake_bit4 = 1; fake_vc = 1; gfx_vsync_allowed = 0;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);

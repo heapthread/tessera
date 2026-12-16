@@ -97,3 +97,12 @@ be past the old value, no wrap is seen, the 60 ms guard trips and the method is 
 (a missed wrap counts as done after one refresh; only a counter that is not moving at all disables the method). Frame statistics
 (LATE, MISSED, histogram, MISS line) are only collected on the menu page and shown with the 500 ms sample, so reading the
 About page does not perturb them.
+
+## Round 10
+3e29c8f photo: idle frames 17-18 ms (fine); 90 misses = page changes (full-screen repaints: BOT 85 ms = GRAD 27 + TXT 57); top fell to TIMED
+with FB 1/0 (the "counter stands still" test could fire by coincidence: VCount equal to the previous poll).
+- VCount settle never drops the method any more; a dead counter just means the 18 ms timed wait.
+- Fast text is on by default and text on page/titlebar gradients blends against the gradient colour at the line centre (`gfx_text_grad`,
+  `ui_text`), so even bare text no longer reads VRAM.
+- Benchmark page gains VRAM burst (stm) and RAM write rows: gradient 27 ms for 154 KB means VRAM writes run at ~6 MB/s, so the
+  next step depends on whether bursts or RAM-side composition are faster.

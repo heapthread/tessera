@@ -104,3 +104,11 @@ int vm_in_guard(uint32_t addr)
 }
 
 int vm_dcache_on(void) { return dcache; }
+
+void vm_fb_type(uint32_t pa, uint32_t len, int wc)
+{
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" :: "r"(0) : "memory");   /* let earlier screen writes land first */
+    for (uint32_t i = pa >> 20; i <= (pa + len - 1u) >> 20; i++)
+        if ((l1[i] & 3u) == 2u) l1[i] = vm_section_desc(i << 20, wc ? VM_K_RW_WC : VM_K_RW);
+    tlb_flush();
+}

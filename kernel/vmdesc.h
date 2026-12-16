@@ -18,7 +18,8 @@ typedef enum {
     VM_K_RW_C,     /* kernel RW, no exec, write-back cached (pool memory) */
     VM_U_RW_C,     /* user RW, no exec, write-back cached (user stacks/heap) */
     VM_U_RW,       /* user RW, no exec, strongly ordered (user data section) */
-    VM_U_RX        /* user RO + exec, cached (user text) */
+    VM_U_RX,       /* user RO + exec, cached (user text) */
+    VM_K_RW_WC     /* kernel RW, no exec, Normal non-cacheable (TEX=001 C=0 B=0): bufferable, writes merge; framebuffers (M5) */
 } vm_prot_t;
 
 typedef struct { uint8_t ap, apx, xn, tex, c, b; } vm_attr_t;
@@ -33,6 +34,7 @@ static inline int vm_attr(vm_prot_t p, vm_attr_t *a)
     case VM_U_RW_C: *a = (vm_attr_t){ 3, 0, 1, 0, 1, 1 }; return 1;
     case VM_U_RW:   *a = (vm_attr_t){ 3, 0, 1, 0, 0, 0 }; return 1;
     case VM_U_RX:   *a = (vm_attr_t){ 2, 1, 0, 0, 1, 1 }; return 1;
+    case VM_K_RW_WC:*a = (vm_attr_t){ 1, 0, 1, 1, 0, 0 }; return 1;
     default: return 0;
     }
 }

@@ -14,7 +14,7 @@ uint32_t gfx_selftest_hash(uint8_t *scratch)
     gfx_t gt, gb;
     gfx_init_single(&gt, &ft); gfx_init_single(&gb, &fb_);
     home_t h = { 0 };
-    h.ms = 83000; h.frame = 5000; h.fps = 52; h.frame_ms = 19; h.present_ms = 1; h.mode_top = "HW FLIP"; h.mode_bot = "COPY";
+    h.ms = 83000; h.sec = 83; h.frame = 5000; h.fps = 52; h.frame_ms = 19; h.present_ms = 1; h.mode_top = "HW FLIP"; h.mode_bot = "COPY";
     h.pool_total = 4096; h.pool_free = 3880; h.switches = 123456; h.sel = 2;
     uint32_t hash = 2166136261u;
     for (int pg = 0; pg < 3; pg++) {

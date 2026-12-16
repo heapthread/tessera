@@ -293,7 +293,7 @@ static void app_main(void *arg)
         dbg_mark(15);
         if (!(k0 & KEY_SELECT) && have_top && have_bot) {
             kmon_run(&top, &bot);                    /* M4: kernel monitor + self-test results; START continues */
-            if (!(k0 & KEY_R)) home_run(&top, &bot, !(k0 & KEY_L));   /* M5 home screen; hold R at boot to skip it, L = copy present */
+            if (!(k0 & KEY_R)) home_run(&top, &bot, !(k0 & KEY_L), !(k0 & KEY_DOWN));   /* M5 home screen; hold R at boot to skip it, L = copy present, DOWN = framebuffers strongly ordered */
             sdui_run(&top, &bot);                    /* M3 SD browser */
         }
         fb_rect(&top, 0, 0, top.width, top.height, BG);

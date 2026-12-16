@@ -19,6 +19,9 @@ void vm_init(const vm_plat_t *p, int dcache);   /* builds tables, turns MMU (+ I
 void vm_prot_pool(uint32_t pa, uint32_t npages, vm_prot_t p);   /* change protection of pool pages (updates TLB) */
 int  vm_in_guard(uint32_t addr);                /* 1 if addr is an unmapped page inside the pool */
 int  vm_dcache_on(void);
+/* Retype the plain 1 MiB sections covering [pa, pa+len) (framebuffers) as write-combining (wc=1) or strongly ordered (wc=0).
+ * Drains the write buffer first and flushes the TLB after. Sections that are not plain kernel sections are left alone. */
+void vm_fb_type(uint32_t pa, uint32_t len, int wc);
 
 /* fault status helpers (ARMv6 DFSR/IFSR[3:0]): 0x1 alignment, 0x5/0x7 section/page translation, 0xD/0xF section/page permission */
 #define FSR_TRANS_SEC  0x5u

@@ -1,15 +1,13 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
 #define TT (&gfx_font_title)
 
-static void fmt_uptime(char *d, uint32_t cap, uint32_t ms)
+static void fmt_uptime(char *d, uint32_t cap, uint32_t s)
 {
-    uint32_t s = 0;
-    while (ms >= 1000) { ms -= 1000; s++; }
     uint32_t m = 0;
     while (s >= 60) { s -= 60; m++; }
     d[0] = 0;
@@ -41,7 +39,7 @@ void home_draw_top(gfx_t *g, const home_t *h)
     const ui_theme_t *t = ui_theme;
     char b[48], u[16];
     ui_background(g);
-    fmt_uptime(u, sizeof u, h->ms);
+    fmt_uptime(u, sizeof u, h->sec);
     b[0] = 0; ui_cat(b, sizeof b, "M5 GRAPHICS  UP "); ui_cat(b, sizeof b, u);
     ui_titlebar(g, h->page == HOME_PAGE_GFX ? "Graphics test" : h->page == HOME_PAGE_ABOUT ? "About" : "Tessera", b);
 
@@ -96,9 +94,11 @@ void home_draw_top(gfx_t *g, const home_t *h)
     /* three info cards */
     ui_panel(g, 12, 150, 122, 80, 0);
     card_title(g, 20, 154, "DISPLAY");
-    b[0] = 0; ui_catu(b, sizeof b, h->fps); ui_key_value(g, 20, 172, 106, "FPS", b, t->text);
-    b[0] = 0; ui_catu(b, sizeof b, h->frame_ms); ui_cat(b, sizeof b, " ms"); ui_key_value(g, 20, 187, 106, "FRAME", b, t->text);
-    b[0] = 0; ui_catu(b, sizeof b, h->present_ms); ui_cat(b, sizeof b, " ms"); ui_key_value(g, 20, 202, 106, "PRESENT", b, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->fps); ui_key_value(g, 20, 168, 106, "FPS", b, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->frame_ms); ui_cat(b, sizeof b, " ms"); ui_key_value(g, 20, 181, 106, "FRAME", b, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->draw_ms); ui_cat(b, sizeof b, "+"); ui_catu(b, sizeof b, h->present_ms); ui_cat(b, sizeof b, "+"); ui_catu(b, sizeof b, h->wait_ms);
+    ui_key_value(g, 20, 194, 106, "DRAW+PRES+WAIT", b, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->dirty_px); ui_cat(b, sizeof b, h->fastmem ? " px WC" : " px SO"); ui_key_value(g, 20, 207, 106, "REDRAW", b, t->dim);
 
     ui_panel(g, 139, 150, 122, 80, 0);
     card_title(g, 147, 154, "MEMORY POOL");
@@ -110,9 +110,10 @@ void home_draw_top(gfx_t *g, const home_t *h)
 
     ui_panel(g, 266, 150, 122, 80, 0);
     card_title(g, 274, 154, "KERNEL");
-    b[0] = 0; ui_catu(b, sizeof b, h->switches); ui_key_value(g, 274, 172, 106, "SWITCHES", b, t->text);
-    ui_key_value(g, 274, 187, 106, "TOP", h->mode_top, t->text);
-    ui_key_value(g, 274, 202, 106, "BOTTOM", h->mode_bot, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->switches); ui_key_value(g, 274, 168, 106, "SWITCHES", b, t->text);
+    ui_key_value(g, 274, 181, 106, "TOP", h->mode_top, t->text);
+    ui_key_value(g, 274, 194, 106, "BOTTOM", h->mode_bot, t->text);
+    b[0] = 0; ui_catu(b, sizeof b, h->bot_ms); ui_cat(b, sizeof b, " ms"); ui_key_value(g, 274, 207, 106, "BOT DRAW", b, t->dim);
 }
 
 void home_draw_bottom(gfx_t *g, home_t *h)
@@ -122,17 +123,17 @@ void home_draw_bottom(gfx_t *g, home_t *h)
     ui_background(g);
     if (h->page == HOME_PAGE_GFX) {
         ui_titlebar(g, "Benchmark", "A: run again   B: back");
-        static const char *const names[HOME_BENCH_N] = { "20 full-screen fills", "4 full-screen alpha fills", "60 lines of text", "50 ARGB blits (64x64)", "Gradients (10 full)" };
+        static const char *const names[HOME_BENCH_N] = { "20 full-screen fills", "4 full-screen alpha fills", "60 lines of text", "50 ARGB blits (64x64)", "10 full gradients", "Raw write 288 KB x4", "Raw read 72 KB" };
         for (int i = 0; i < HOME_BENCH_N; i++) {
-            int32_t y = 40 + i * 30;
-            ui_panel(g, 10, y, 300, 26, 0);
-            gfx_text(g, NM, 18, y + 4, t->text, names[i]);
+            int32_t y = 36 + i * 24;
+            ui_panel(g, 10, y, 300, 21, 0);
+            gfx_text(g, NM, 18, y + 2, t->text, names[i]);
             b[0] = 0;
             if (h->bench_valid) { ui_catu(b, sizeof b, h->bench[i]); ui_cat(b, sizeof b, " ms"); } else ui_cat(b, sizeof b, "...");
-            gfx_text_right(g, NM, 302, y + 4, h->bench_valid ? t->good : t->dim, b);
+            gfx_text_right(g, NM, 302, y + 2, h->bench_valid ? t->good : t->dim, b);
         }
-        gfx_text(g, SM, 12, 196, t->dim, "Writes go to uncached VRAM; lower is better.");
-        gfx_text(g, SM, 12, 212, t->dim, h->bench_valid ? "Photograph this screen to compare builds." : "Running...");
+        gfx_text(g, SM, 12, 208, t->dim, h->fastmem ? "VRAM is write-combining. Lower is better." : "VRAM is strongly ordered. Lower is better.");
+        gfx_text(g, SM, 12, 224, t->dim, h->bench_valid ? "Photograph this screen to compare builds." : "Running...");
         return;
     }
     if (h->page == HOME_PAGE_ABOUT) {
@@ -143,7 +144,7 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         b[0] = 0; ui_cat(b, sizeof b, "Bottom: 320x240  "); ui_cat(b, sizeof b, h->mode_bot);
         gfx_text(g, SM, 14, 80, t->dim, b);
         gfx_text(g, NM, 14, 106, t->text, "Controls");
-        gfx_text(g, SM, 14, 126, t->dim, "L at boot: copy present (no hardware flip)");
+        gfx_text(g, SM, 14, 126, t->dim, "L at boot: copy present (no hw flip)   DOWN: no fast VRAM");
         gfx_text(g, SM, 14, 142, t->dim, "R at boot: skip this screen, SD browser");
         gfx_text(g, SM, 14, 158, t->dim, "A/X/Y/B/SELECT at boot: as before (M4)");
         b[0] = 0; ui_cat(b, sizeof b, "FRONT "); ui_cath(b, sizeof b, h->fb_addr[0]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[1]);
@@ -158,7 +159,8 @@ void home_draw_bottom(gfx_t *g, home_t *h)
     for (int i = 0; i < HOME_ITEM_COUNT; i++) {
         items[i][0] = 0;
         ui_cat(items[i], sizeof items[i], i == HOME_ITEM_THEME ? (ui_theme == &ui_theme_dark ? "Theme: dark" : "Theme: light")
-                                         : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy") : home_items[i]);
+                                         : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy")
+                                         : i == HOME_ITEM_FASTMEM ? (h->fastmem ? "Fast VRAM: on" : "Fast VRAM: off") : home_items[i]);
         ptr[i] = items[i];
     }
     ui_list(g, 10, 38, 300, 34, 5, ptr, HOME_ITEM_COUNT, h->sel, &h->top);
@@ -187,5 +189,45 @@ void home_bench(gfx_t *g, home_t *h)
     t0 = gfx_ms();
     for (int i = 0; i < 10; i++) gfx_vgradient(g, 0, 0, (int32_t)g->fb.width, (int32_t)g->fb.height, 0x203060, 0x000010);
     h->bench[4] = gfx_ms() - t0;
+    {   /* raw memory speed of the draw target: 4 x 288 KB of word writes, 72 KB of word reads (volatile: no merging by the compiler) */
+        volatile uint32_t *m = (volatile uint32_t *)(void *)g->fb.base;
+        uint32_t words = g->fb.stride * g->fb.width >> 2, w = words < 72000u ? words : 72000u, sum = 0;
+        t0 = gfx_ms();
+        for (int k = 0; k < 4; k++) for (uint32_t i = 0; i < w; i++) m[i] = 0x55AA55AAu + i;
+        h->bench[5] = gfx_ms() - t0;
+        t0 = gfx_ms();
+        for (uint32_t i = 0; i < w >> 2; i++) sum += m[i];
+        h->bench[6] = gfx_ms() - t0 + (sum == 0x12345678u);
+    }
     h->bench_valid = 1;
+}
+
+/* ---- damage tracking for the top screen ---- */
+static int add(gfx_rect_t *o, int n, int32_t x, int32_t y, int32_t w, int32_t hh)
+{
+    if (n < HOME_MAX_RECTS) o[n] = (gfx_rect_t){ x, y, w, hh };
+    return n < HOME_MAX_RECTS ? n + 1 : n;
+}
+
+int home_dirty_top(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
+{
+    int n = 0;
+    if (full || p->page != c->page || p->mode_top != c->mode_top || p->dcache != c->dcache || p->fastmem != c->fastmem) {
+        o[0] = (gfx_rect_t){ 0, 0, 400, 240 };
+        return 1;
+    }
+    if (p->sec != c->sec) n = add(o, n, 200, 0, 200, 28);                       /* title bar clock */
+    if (c->page == HOME_PAGE_GFX) {
+        n = add(o, n, 218, 36, 170, 52);                                        /* animated discs */
+        n = add(o, n, 12, 208, 190, 10);                                        /* progress bar */
+        return n;
+    }
+    if (c->page == HOME_PAGE_ABOUT) { n = add(o, n, 18, 44, 98, 98); return n; }   /* logo */
+    n = add(o, n, 16, 42, 96, 96);                                               /* logo */
+    if (p->fps != c->fps || p->frame_ms != c->frame_ms || p->present_ms != c->present_ms || p->draw_ms != c->draw_ms ||
+        p->wait_ms != c->wait_ms || p->dirty_px != c->dirty_px)
+        n = add(o, n, 14, 164, 118, 64);                                         /* display card values */
+    if (p->pool_free != c->pool_free) n = add(o, n, 141, 164, 118, 64);          /* memory card */
+    if (p->switches != c->switches || p->bot_ms != c->bot_ms) n = add(o, n, 268, 164, 118, 64);   /* kernel card values */
+    return n;
 }

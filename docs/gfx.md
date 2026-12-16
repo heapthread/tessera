@@ -19,6 +19,16 @@ that overlaps neither front buffer; the old M0-M4 code left VRAM unused). Two pr
 
 With HW FLIP the draw target holds the frame from two frames ago, so redraw everything each frame (the home screen does, bottom screen only when dirty, twice).
 
+## Speed (fix for the first hardware run: 6-7 fps)
+Everything on the ARM11 is strongly ordered, so each VRAM store/load stalls the CPU. Three changes:
+1. **Write-combining screen memory** (`vm_fb_type`): the 1 MiB sections of VRAM and of the front buffers are retyped Normal non-cacheable (TEX=001 C=0 B=0, XN),
+   so writes go through the write buffer and merge. The write buffer is drained (CP15 c7,c10,4) before every flip/copy. Hold **DOWN** at boot, or use the menu item "Fast VRAM", to go back to strongly ordered.
+2. **Damage tracking** (`home_dirty_top`): the scene is always drawn "clip to a rectangle, draw everything", so cost is proportional to the changed area
+   (logo, clock, changed counters). With HW FLIP the damage of the previous frame is redone as well (the draw target is two frames old). COPY mode copies only the damaged column spans.
+3. Fewer instructions per pixel: gradients write each pixel once, RGB8 fills use word stores.
+The home screen shows `DRAW+PRES+WAIT` ms and the redrawn pixel count; the benchmark page includes raw VRAM write/read times.
+Host tests prove that damage-tracked drawing equals a full redraw frame by frame in both present modes.
+
 ## API summary
 `gfx_fill`, `gfx_fill_alpha`, `gfx_vgradient`, `gfx_hline/vline/frame`, `gfx_round_fill/frame`, `gfx_disc`, `gfx_blit_argb`, `gfx_blit_mask1`,
 `gfx_clip/noclip`, `gfx_text*` (three antialiased proportional fonts: small 11 px, normal 14 px, title 22 px bold; DejaVu Sans, Bitstream Vera licence).

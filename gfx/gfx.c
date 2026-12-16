@@ -112,6 +112,32 @@ void gfx_begin(gfx_t *g)
     while ((int32_t)(gfx_ms() - g->wait_until) < 0) gfx_sleep_ms(1);
 }
 
+static inline void drain(void)
+{
+#ifdef __arm__
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" :: "r"(0) : "memory");   /* drain the write buffer: pixels must be in VRAM before the LCD is told to use them */
+#endif
+}
+
+static void copy_rect(gfx_t *g, const gfx_rect_t *r)
+{
+    int32_t x0 = imax(r->x, 0), x1 = imin(r->x + r->w, (int32_t)g->fb.width), y0 = imax(r->y, 0), y1 = imin(r->y + r->h, (int32_t)g->fb.height);
+    if (x0 >= x1 || y0 >= y1) return;
+    /* a column's rows y0..y1-1 are the bytes [(H-y1)*bpp, (H-y0)*bpp); widen to whole words (neighbouring rows hold identical data) */
+    uint32_t o0 = (g->fb.height - (uint32_t)y1) * g->fb.bpp & ~3u, o1 = ((g->fb.height - (uint32_t)y0) * g->fb.bpp + 3u) & ~3u;
+    if (o1 > g->fb.stride) o1 = g->fb.stride;
+    for (int32_t x = x0; x < x1; x++)
+        copy_words(g->buf[0] + (uint32_t)x * g->fb.stride + o0, g->buf[1] + (uint32_t)x * g->fb.stride + o0, o1 - o0);
+}
+
+void gfx_present_rects(gfx_t *g, const gfx_rect_t *r, int n)
+{
+    if (!g->buf[1] || g->hwflip) { gfx_present(g); return; }
+    g->frames++;
+    for (int i = 0; i < n; i++) copy_rect(g, &r[i]);
+    drain();
+}
+
 void gfx_present(gfx_t *g)
 {
     g->frames++;
@@ -119,11 +145,13 @@ void gfx_present(gfx_t *g)
     uint32_t bytes = g->fb.stride * g->fb.width;
     if (!g->hwflip) {
         if (g->buf[0] && g->buf[1]) copy_words(g->buf[0], g->buf[1], bytes);   /* draw target is buf[1], screen is buf[0] */
+        drain();
         return;
     }
     int back = 1 - g->shown;                          /* slot being drawn into */
     uint32_t addr = (uint32_t)(uintptr_t)g->buf[back];
     volatile uint32_t *p = g->pdc;
+    drain();
     p[(back ? PDC_FB_A_ADDR2 : PDC_FB_A_ADDR1) / 4] = addr;
     if (g->mirror_b) p[(back ? PDC_B_ADDR2 : PDC_B_ADDR1) / 4] = addr;
     p[PDC_FB_SELECT / 4] = (uint32_t)back;            /* takes effect at the next vertical blank */

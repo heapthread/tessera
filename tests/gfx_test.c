@@ -34,6 +34,15 @@ static void check_fill_vs_put(uint32_t fmt)
                 if (x >= 0 && y >= 0 && x < 400 && y < 240) fb_put(&fb_, (uint32_t)x, (uint32_t)y, col);
     }
     assert(memcmp(a, b, 400 * 240 * fa.bpp) == 0);
+    if (fmt == PDC_FMT_RGB8) for (int off = 1; off < 4; off++) {      /* 3 byte pixels hit every word phase */
+        fb_t fm = mk(fmt, 400, 240, a + off), fn = mk(fmt, 400, 240, b + off);
+        memset(a, 0, sizeof a); memset(b, 0, sizeof b);
+        fb_fill_rect(&fm, 5, 5, 31, 33, 0xFF8040);
+        fb_fill_rect(&fm, 100, 0, 3, 240, 0x102030);
+        for (uint32_t x = 5; x < 36; x++) for (uint32_t y = 5; y < 38; y++) fb_put(&fn, x, y, 0xFF8040);
+        for (uint32_t x = 100; x < 103; x++) for (uint32_t y = 0; y < 240; y++) fb_put(&fn, x, y, 0x102030);
+        assert(memcmp(a, b, 400 * 240 * 3 + 4) == 0);
+    }
     /* misaligned base (odd 2-byte offset) must still be correct */
     if (fmt == PDC_FMT_RGB565) {
         fb_t fm = mk(fmt, 400, 240, a + 2), fn = mk(fmt, 400, 240, b + 2);
@@ -130,6 +139,50 @@ static void check_double(void)
     assert(!g.hwflip);
 }
 
+/* Damage-tracked drawing must give exactly the same picture as redrawing everything, in both present modes. */
+static void state_at(home_t *h, int f)
+{
+    h->ms = 1000u + (uint32_t)f * 17u; h->sec = h->ms >> 10; h->frame = (uint32_t)f;
+    h->fps = 40u + (uint32_t)(f / 7); h->frame_ms = 14u + (uint32_t)(f % 5); h->draw_ms = (uint32_t)(f % 3); h->present_ms = 1; h->wait_ms = 9;
+    h->dirty_px = 1000u * (uint32_t)(f % 4); h->switches = 100u + (uint32_t)(f / 11) * 3u; h->pool_free = 3000u + (uint32_t)(f / 13);
+    h->bot_ms = (uint32_t)(f % 2);
+}
+
+static void check_damage(int hw)
+{
+    static uint8_t va[400 * 240 * 2], vb[400 * 240 * 2], ref[400 * 240 * 2];
+    uint32_t regs[0x100 / 4] = {0};
+    fb_t f = mk(PDC_FMT_RGB565, 400, 240, va);
+    uint32_t a0 = (uint32_t)(uintptr_t)va;
+    regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0;
+    gfx_t g, full; fb_t fr = mk(PDC_FMT_RGB565, 400, 240, ref); gfx_init_single(&full, &fr);
+    home_t h, shown; memset(&h, 0, sizeof h);
+    h.mode_top = hw ? "HW FLIP" : "COPY"; h.mode_bot = "COPY"; h.pool_total = 4096; state_at(&h, 0);
+    gfx_init_double(&g, &f, regs, 1, vb, hw);
+    assert(g.hwflip == hw);
+    gfx_rect_t last[HOME_MAX_RECTS], cur[HOME_MAX_RECTS], todo[2 * HOME_MAX_RECTS];
+    int n_last = 0, full_n = 2;
+    shown = h;
+    for (int fr_i = 0; fr_i < 90; fr_i++) {
+        state_at(&h, fr_i);
+        if (fr_i == 30) h.page = HOME_PAGE_GFX;
+        if (fr_i == 50) h.page = HOME_PAGE_ABOUT;
+        if (fr_i == 70) { h.page = HOME_PAGE_MENU; ui_theme = &ui_theme_light; full_n = 2; }
+        gfx_begin(&g);
+        int n = home_dirty_top(&shown, &h, full_n > 0, cur), m = 0;
+        for (int i = 0; i < n; i++) todo[m++] = cur[i];
+        if (g.hwflip) for (int i = 0; i < n_last; i++) todo[m++] = last[i];
+        for (int i = 0; i < m; i++) { gfx_clip(&g, todo[i].x, todo[i].y, todo[i].w, todo[i].h); home_draw_top(&g, &h); }
+        gfx_noclip(&g);
+        gfx_present_rects(&g, cur, n);
+        shown = h; memcpy(last, cur, sizeof last); n_last = n; if (full_n) full_n--;
+        home_draw_top(&full, &h);
+        fb_t scr = gfx_front_fb(&g);
+        assert(memcmp(scr.base, ref, sizeof ref) == 0);
+    }
+    ui_theme = &ui_theme_dark;
+}
+
 static void dump(const char *path, gfx_t *g)
 {
     FILE *o = fopen(path, "wb");
@@ -171,6 +224,7 @@ int main(int argc, char **argv)
     check_fill_vs_put(PDC_FMT_RGBA8); check_fill_vs_put(PDC_FMT_RGB8); check_fill_vs_put(PDC_FMT_RGB565);
     check_gfx(PDC_FMT_RGBA8); check_gfx(PDC_FMT_RGB8); check_gfx(PDC_FMT_RGB565);
     check_double();
+    check_damage(1); check_damage(0);
     render_all(argc > 1 ? argv[1] : "build");
     printf("GFXHASH %08X\n", gfx_selftest_hash(scratch_mem));
     puts("gfx_test ok");

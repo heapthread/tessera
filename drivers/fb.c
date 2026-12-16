@@ -72,6 +72,13 @@ static void fill_run(uint8_t *p, uint32_t n, uint32_t bpp, uint32_t v)
         if (n) *(uint16_t *)w = (uint16_t)v;
     } else {
         uint8_t b0 = (uint8_t)v, b1 = (uint8_t)(v >> 8), b2 = (uint8_t)(v >> 16);   /* B,G,R */
+        while (n && ((uintptr_t)p & 3u)) { p[0] = b0; p[1] = b1; p[2] = b2; p += 3; n--; }
+        uint32_t w0 = b0 | ((uint32_t)b1 << 8) | ((uint32_t)b2 << 16) | ((uint32_t)b0 << 24),     /* 4 pixels = 3 words */
+                 w1 = b1 | ((uint32_t)b2 << 8) | ((uint32_t)b0 << 16) | ((uint32_t)b1 << 24),
+                 w2 = b2 | ((uint32_t)b0 << 8) | ((uint32_t)b1 << 16) | ((uint32_t)b2 << 24);
+        uint32_t *w = (uint32_t *)p;
+        for (; n >= 4; n -= 4) { w[0] = w0; w[1] = w1; w[2] = w2; w += 3; }
+        p = (uint8_t *)w;
         while (n--) { p[0] = b0; p[1] = b1; p[2] = b2; p += 3; }
     }
 }

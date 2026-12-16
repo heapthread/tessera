@@ -13,6 +13,8 @@ int main(void)
     EXPECT(vm_page_desc(0x24001000, VM_U_RW_C), 0x24001000u | 1 | 2 | 4 | 8 | (3u << 4),     "U_RW_C");
     EXPECT(vm_page_desc(0x24001000, VM_U_RW),   0x24001000u | 1 | 2 | (3u << 4),              "U_RW");
     EXPECT(vm_page_desc(0x24001000, VM_U_RX),   0x24001000u | 2 | 4 | 8 | (2u << 4) | (1u << 9), "U_RX");
+    EXPECT(vm_page_desc(0x24001000, VM_K_RW_WC), 0x24001000u | 1 | 2 | (1u << 4) | (1u << 6), "K_RW_WC");
+    EXPECT(vm_section_desc(0x18000000, VM_K_RW_WC), 0x18000000u | 2 | (1u << 4) | (1u << 10) | (1u << 12), "sec K_RW_WC");
     EXPECT(vm_page_desc(0x24001000, VM_NONE), 0u, "NONE");
     /* section: base | 2 | B<<2 | C<<3 | XN<<4 | AP<<10 | TEX<<12 | APX<<15 */
     EXPECT(vm_section_desc(0x10100000, VM_K_RW), 0x10100000u | 2 | (1u << 4) | (1u << 10), "sec K_RW");

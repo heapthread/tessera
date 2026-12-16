@@ -46,6 +46,11 @@ void gfx_set_hwflip(gfx_t *g, int allow_hwflip);
 void gfx_begin(gfx_t *g);
 /* Makes the drawn frame visible. */
 void gfx_present(gfx_t *g);
+typedef struct { int32_t x, y, w, h; } gfx_rect_t;
+/* Same, but in COPY mode only the given rectangles are copied to the screen (everything else is already there). With HW FLIP the
+ * whole buffer is flipped, so the caller must have brought the draw target fully up to date (see home screen: damage of the
+ * last two frames). */
+void gfx_present_rects(gfx_t *g, const gfx_rect_t *r, int n);
 /* The buffer that is on screen now, as an fb_t (for legacy drawing code that writes the screen directly). */
 fb_t gfx_front_fb(const gfx_t *g);
 

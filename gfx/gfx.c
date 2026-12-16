@@ -203,8 +203,11 @@ static void settle(gfx_t *g)
     if (g->method == 3) {
         uint32_t v = g->pdc[PDC_VCOUNT / 4] & 0xFFFFu;
         done = v < g->vc_last;                           /* the counter wrapped since the request */
+        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 0) {   /* a slow frame can skip over the wrap: after one refresh it has certainly happened */
+            done = 1;
+            if (v == g->vc_last) { g->method = 0; g->fallbacks++; }   /* counter not moving at all: stop trusting it */
+        }
         g->vc_last = v;
-        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }
     } else if (g->method == 1) {
         done = bit4(g) == (g->slot ^ 1);
         if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->method = 0; g->fallbacks++; done = 1; }
@@ -543,10 +546,42 @@ int32_t gfx_text_width(const gfx_font_t *f, const char *s)
 void gfx_text_bg(gfx_t *g, uint32_t rgb) { g->use_bg = 1; g->text_bg = rgb; }
 void gfx_text_bg_off(gfx_t *g) { g->use_bg = 0; }
 
+/* RGB565 text on a flat known background (gfx_text_bg): no VRAM reads, no per-pixel format switch, 5-bit alpha blend of the packed
+ * colours (green split from red/blue with the 0x07E0F81F mask), halfword stores down each column (a column is contiguous in memory). */
+static int32_t text565(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t base, uint32_t rgb, const char *s)
+{
+    const uint32_t M = 0x07E0F81Fu;
+    uint32_t fg = fb_pack(&g->fb, rgb), bg = fb_pack(&g->fb, g->text_bg);
+    uint32_t FG = (fg | fg << 16) & M, BG = (bg | bg << 16) & M;
+    for (; *s; s++) {
+        const gfx_glyph_t *gl = glyph(f, (unsigned char)*s);
+        int32_t gx = x + gl->xo, gy = base + gl->yo;
+        if (gl->w && gx < g->cx1 && gx + gl->w > g->cx0 && gy < g->cy1 && gy + gl->h > g->cy0) {
+            int32_t j0 = g->cy0 > gy ? g->cy0 - gy : 0, j1 = gy + gl->h > g->cy1 ? g->cy1 - gy : gl->h;
+            for (int32_t i = 0; i < gl->w; i++) {
+                int32_t px = gx + i;
+                if (px < g->cx0 || px >= g->cx1) continue;
+                const unsigned char *src = f->px + gl->off + (uint32_t)j0 * gl->w + i;
+                volatile uint16_t *d = (volatile uint16_t *)(void *)(g->fb.base + (uint32_t)px * g->fb.stride + (g->fb.height - 1u - (uint32_t)(gy + j0)) * 2u);
+                for (int32_t j = j0; j < j1; j++, src += gl->w, d--) {
+                    uint32_t a = *src;
+                    if (!a) continue;
+                    if (a >= 250) { *d = (uint16_t)fg; continue; }
+                    uint32_t r = (BG + (((FG - BG) * (a >> 3)) >> 5)) & M;
+                    *d = (uint16_t)(r | r >> 16);
+                }
+            }
+        }
+        x += gl->adv;
+    }
+    return x;
+}
+
 int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s)
 {
     PROF(3);
     int32_t base = y + f->ascent;
+    if (g->use_bg && g->fb.format == PDC_FMT_RGB565) return text565(g, f, x, base, rgb, s);
     for (; *s; s++) {
         const gfx_glyph_t *gl = glyph(f, (unsigned char)*s);
         int32_t gx = x + gl->xo, gy = base + gl->yo;

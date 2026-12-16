@@ -78,3 +78,10 @@ Touch widgets (needs the codec started, M2 code owns that for now), icons/images
 a2edfa8 hardware: idle 52, moving 28, LATE 372/90 s. About now shows the worst top and bottom frame of the last 2 s split into
 time inside primitives (FILL, GRAD, RND = rounded shapes, TXT, IMG; tenths of ms, measured with the private timer, `gfx_us`),
 plus rect count and redrawn kpx. Primitives are timed outermost-only via `PROF()` in gfx.c.
+
+## Round 7
+2fb64e1 hardware: idle 60 fps, 0 late (top sync VCNT works); menu moving 47 fps. Worst bottom frame 32 ms, TXT 28.1 of it.
+- `text565`: RGB565 text on a known flat background (gfx_text_bg) has no VRAM reads, no per-pixel format switch, packed 5-bit alpha
+  blend and halfword stores down contiguous columns.
+- VCount settle: a slow frame can skip over the counter wrap (counter back past the old value), which made the bottom screen wait
+  60 ms and fall back. Now one refresh after the request counts as settled; only a counter that is not moving at all disables the method.

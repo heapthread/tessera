@@ -86,6 +86,6 @@ void kmon_run(const fb_t *top, const fb_t *bot)
             }
             tl(bot, BOT_BG, 228, 1, 0xA0A0FF, "PRESS START: SD BROWSER (M3)");
         }
-        __asm__ volatile("wfi");
+        thread_sleep(8);                 /* block instead of spinning in wfi, so lower-priority threads get the CPU */
     }
 }

@@ -45,3 +45,9 @@ Tests: page allocator; syscalls (sleep accuracy); 9 user-mode faults (read kerne
 ## What is verified where
 - QEMU (ARM11 MPCore): everything above except PXI. This checks the exception/context code, the permission model (including XN) and the scheduler logic. QEMU does not model the 3DS bus, caches or FCRAM.
 - **Hardware: not yet tested.** Open risks: D-cache enable on this core, FCRAM pool at 0x24000000 usable from the ARM11 after Luma's firmlaunch, framebuffer location (handled dynamically), private timer rate (unchanged since M1).
+
+## Hardware findings (2026-12-16, Old 3DS XL)
+- ARM11 does not implement IFAR (CP15 c6,c0,2): reading it raised an undefined-instruction exception inside the fault handler and locked the CPU. The handler now reads only DFSR/DFAR for data aborts and IFSR for prefetch aborts (prefetch-abort address = pc). Found with the boot progress squares (arm11/main.c `dbg_mark`).
+- With X held (no self-tests) the monitor, timer, scheduler and PXI worked on hardware before this fix.
+- The app thread polls at the same priority as the tests; the strict-priority test therefore uses priorities 5/4, and the monitor sleeps instead of spinning in wfi.
+- Debug aids kept: progress squares (green boot stages, yellow tests, red fault/syscall/abort), hold X = no self-tests, hold Y = skip user-fault tests, hold A = D-cache on.

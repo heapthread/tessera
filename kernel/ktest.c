@@ -190,8 +190,8 @@ static void t_strict(void)
     begin("STRICT PRIORITY");
     thread_t *hi, *lo;
     u_stop = 0; u_cnt[0] = u_cnt[1] = 0;
-    hi = uthread_create("hi", ut_spin, (void *)0, 4, 1, 0);
-    lo = uthread_create("lo", ut_spin, (void *)1, 3, 1, 0);
+    hi = uthread_create("hi", ut_spin, (void *)0, 5, 1, 0);       /* 5/4, not 4/3: on the console the app thread runs at 4 and never blocks */
+    lo = uthread_create("lo", ut_spin, (void *)1, 4, 1, 0);
     thread_sleep(200);
     uint32_t h = u_cnt[0], l = u_cnt[1];
     u_stop = 1;

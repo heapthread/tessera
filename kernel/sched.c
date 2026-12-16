@@ -94,14 +94,16 @@ void dbg_abort_entry(uint32_t type) { dbg_mark(40 + type); }   /* marks 41 undef
 /* ---- user fault: kill the thread and move on (abort mode, IRQs masked) ---- */
 uint32_t *fault_c(uint32_t type, uint32_t *f)   /* f[0]=spsr f[1..13]=r0-r12 f[14]=faulting pc */
 {
-    uint32_t dfsr, dfar, ifsr, ifar;
-    __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(dfsr));
-    __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(dfar));
-    __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(ifsr));
-    __asm__ volatile("mrc p15, 0, %0, c6, c0, 2" : "=r"(ifar));
+    /* Only read the registers that belong to this exception: the first hardware run showed an undefined-instruction exception when
+     * the handler read IFAR (CP15 c6,c0,2), which this ARM11 does not implement. The prefetch-abort address is the pc itself. */
+    uint32_t addr = f[14], st = 0;
+    if (type == FK_DABT) {
+        __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(st));
+        __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(addr));
+    } else if (type == FK_PABT) {
+        __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(st));
+    }
     dbg_mark(36);
-    uint32_t addr = type == FK_DABT ? dfar : type == FK_PABT ? ifar : f[14];
-    uint32_t st   = type == FK_DABT ? dfsr : type == FK_PABT ? ifsr : 0;
     if ((f[0] & 0x1Fu) != 0x10u || !started || cur->prio == PRIO_IDLE)
         kpanic(vm_in_guard(addr) ? "KERNEL STACK OVERFLOW (GUARD PAGE)" : type == FK_DABT ? "KERNEL DATA ABORT" : type == FK_PABT ? "KERNEL PREFETCH ABORT" : "KERNEL UNDEFINED INSTRUCTION",
                f[14], addr, st, cur ? cur->name : "?");

@@ -18,6 +18,7 @@ typedef struct {
     int vsync_bot, probe_top, probe_bot;   /* diagnostics, see gfx.c probe codes */
     uint32_t fallbacks_top, fallbacks_bot, late_heavy;   /* late_heavy: late frames in which draw+bottom took 14 ms or more */
     uint32_t missed;                       /* frames whose interval was >= 25 ms: a real dropped refresh (late counts 19+ ms, which is partly timer jitter) */
+    uint32_t miss[7], preempted;           /* last missed frame: interval, wait, top draw, bottom draw, present, own CPU ms, thread switches; count of misses where the UI thread ran >= 5 ms less than the interval */
     uint32_t lc[5];                        /* late frames by dominant cause: begin wait, top draw, bottom draw, present, other (time outside the measured parts) */
     const char *build;                     /* build id shown on screen, 0 in tests */
     uint32_t wf_draw, wf_bot, wf_pres;     /* components of the worst frame of the last 2 s */

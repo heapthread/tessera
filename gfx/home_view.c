@@ -177,7 +177,9 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         b[0] = 0; ui_cat(b, sizeof b, "LATE BY WAIT "); ui_catu(b, sizeof b, h->lc[0]); ui_cat(b, sizeof b, " TOP "); ui_catu(b, sizeof b, h->lc[1]); ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->lc[2]);
         ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->lc[3]); ui_cat(b, sizeof b, " OTHER "); ui_catu(b, sizeof b, h->lc[4]);
         gfx_text(g, SM, 12, 128, t->dim, b);
-        b[0] = 0; ui_cat(b, sizeof b, "FRONT "); ui_cath(b, sizeof b, h->fb_addr[0]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[1]);
+        b[0] = 0; ui_cat(b, sizeof b, "MISS "); ui_catu(b, sizeof b, h->miss[0]); ui_cat(b, sizeof b, "MS W "); ui_catu(b, sizeof b, h->miss[1]); ui_cat(b, sizeof b, " T "); ui_catu(b, sizeof b, h->miss[2]);
+        ui_cat(b, sizeof b, " B "); ui_catu(b, sizeof b, h->miss[3]); ui_cat(b, sizeof b, " P "); ui_catu(b, sizeof b, h->miss[4]); ui_cat(b, sizeof b, " CPU "); ui_catu(b, sizeof b, h->miss[5]);
+        ui_cat(b, sizeof b, " SW "); ui_catu(b, sizeof b, h->miss[6]); ui_cat(b, sizeof b, " PRE "); ui_catu(b, sizeof b, h->preempted);
         gfx_text(g, SM, 12, 138, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "VCOUNT MAX "); ui_catu(b, sizeof b, h->vmax); ui_cat(b, sizeof b, "  VIRQ LINE "); ui_catu(b, sizeof b, h->vline);
         gfx_text(g, SM, 12, 151, t->dim, b);
@@ -292,7 +294,7 @@ int home_dirty_bottom(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
         return 0;
     }
     if (c->page == HOME_PAGE_ABOUT) {
-        if (p->late != c->late || p->missed != c->missed || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
+        if (p->preempted != c->preempted || p->miss[0] != c->miss[0] || p->late != c->late || p->missed != c->missed || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
             { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
         for (int i = 0; i < 5; i++) if (p->lc[i] != c->lc[i]) { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
         for (int i = 0; i < HOME_PF_N; i++) if (p->pf_b[i] != c->pf_b[i] || p->pf_t[i] != c->pf_t[i]) { o[0] = (gfx_rect_t){ 0, 164, 320, 54 }; return 1; }

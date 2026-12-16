@@ -58,6 +58,7 @@ static inline void mutex_unlock(mutex_t *m) { sem_post(m); }
 /* statistics for the monitor */
 typedef struct { const char *name; uint8_t state, prio, user; uint32_t cpu_ticks; } tinfo_t;
 uint32_t sched_switches(void);
+uint32_t sched_self_ticks(void);      /* CPU ms (timer ticks while running, interrupts included) the calling thread has used */
 int      sched_thread_info(uint32_t idx, tinfo_t *o);   /* 0 if slot free */
 uint32_t sched_faults(void);
 

@@ -281,6 +281,7 @@ void sem_post(sem_t *s)
 }
 
 uint32_t sched_switches(void) { return nswitch; }
+uint32_t sched_self_ticks(void) { return cur->cpu_ticks; }
 uint32_t sched_faults(void) { return nfault; }
 int sched_thread_info(uint32_t i, tinfo_t *o)
 {

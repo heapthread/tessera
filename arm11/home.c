@@ -107,12 +107,13 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, missed = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
-    uint32_t ct_prev = 0, sw_prev = 0, hl[6] = { 0 };
+    uint32_t ct_prev = 0, sw_prev = 0, hl[6] = { 0 }, lmiss[7] = { 0 }, lpre = 0, llc[5] = { 0 };
+    int last_page = h.page;
     uint32_t pt[GFX_PROF_N + 3], pb[GFX_PROF_N + 3], wt[GFX_PROF_N + 3] = { 0 }, wb[GFX_PROF_N + 3] = { 0 };
 
     while (!quit) {
         uint32_t t0 = arm11_ms;
-        if (last_t0) {                                              /* frame interval statistics (60 Hz = 16.7 ms) */
+        if (last_t0 && h.page == HOME_PAGE_MENU && h.page == last_page) {   /* frame interval statistics (60 Hz = 16.7 ms); only on the menu page: the About page redraws a lot itself */
             uint32_t iv = t0 - last_t0;
             hl[iv <= 16u ? 0 : iv <= 19u ? iv - 16u : iv <= 24u ? 4 : 5]++;
             if (iv > w_max) { w_max = iv; wf_d = lv_draw; wf_b = lv_bot; wf_p = lv_pres; }   /* components of the frame that just ended */
@@ -120,17 +121,18 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 if (iv >= 25u) {
                     missed++;
                     uint32_t dc = sched_self_ticks() - ct_prev;
-                    if (iv >= dc + 5u) h.preempted++;
-                    h.miss[0] = iv; h.miss[1] = lv_wait; h.miss[2] = lv_draw; h.miss[3] = lv_bot; h.miss[4] = lv_pres; h.miss[5] = dc; h.miss[6] = sched_switches() - sw_prev;
+                    if (iv >= dc + 5u) lpre++;
+                    lmiss[0] = iv; lmiss[1] = lv_wait; lmiss[2] = lv_draw; lmiss[3] = lv_bot; lmiss[4] = lv_pres; lmiss[5] = dc; lmiss[6] = sched_switches() - sw_prev;
                 }
                 late++; if (lv_draw + lv_bot >= 14u) late_heavy++;
                 uint32_t mx = lv_wait; int c = 0;                    /* dominant measured part of the frame that just ended */
                 if (lv_draw > mx) { mx = lv_draw; c = 1; }
                 if (lv_bot > mx) { mx = lv_bot; c = 2; }
                 if (lv_pres > mx) { mx = lv_pres; c = 3; }
-                h.lc[mx < 5u ? 4 : c]++;
+                llc[mx < 5u ? 4 : c]++;
             }
         }
+        last_page = h.page;
         last_t0 = t0; ct_prev = sched_self_ticks(); sw_prev = sched_switches();
         if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; h.wf_draw = wf_d; h.wf_bot = wf_b; h.wf_pres = wf_p; w_max = 0;
             for (int q = 0; q < GFX_PROF_N + 3; q++) { h.pf_b[q] = wb[q]; h.pf_t[q] = wt[q]; wb[q] = 0; wt[q] = 0; } }
@@ -142,6 +144,10 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) {      /* slowly changing numbers are sampled twice a second so they do not dirty the screen every frame */
             slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
             h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
+            for (int q = 0; q < 6; q++) h.hist[q] = hl[q];
+            for (int q = 0; q < 7; q++) h.miss[q] = lmiss[q];
+            for (int q = 0; q < 5; q++) h.lc[q] = llc[q];
+            h.preempted = lpre;
             h.missed = missed; h.late = late; h.late_heavy = late_heavy; h.vsync = gt.method; h.vsync_bot = gb.method;
             h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline; h.fallbacks_top = gt.fallbacks; h.fallbacks_bot = gb.fallbacks;
         }
@@ -232,8 +238,9 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 case HOME_ITEM_SETTLE2: gfx_opt_settle2 = !gfx_opt_settle2; full_b = 1; full_n = 1; break;
                 case HOME_ITEM_RESET:
                     late = 0; missed = 0; h.missed = 0; h.preempted = 0; late_heavy = 0; w_max = 0; gt.fallbacks = 0; gb.fallbacks = 0;
-                    for (int q = 0; q < 5; q++) h.lc[q] = 0;
+                    lpre = 0; for (int q = 0; q < 5; q++) { h.lc[q] = 0; llc[q] = 0; }
                     for (int q = 0; q < 6; q++) { h.hist[q] = 0; hl[q] = 0; }
+                    for (int q = 0; q < 7; q++) { h.miss[q] = 0; lmiss[q] = 0; }
                     h.late = 0; h.late_heavy = 0; full_b = 1; full_n = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;

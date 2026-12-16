@@ -1,6 +1,6 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: off", "Reset counters", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: on", "Reset counters", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
@@ -199,7 +199,7 @@ void home_draw_bottom(gfx_t *g, home_t *h)
                                          : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy")
                                          : i == HOME_ITEM_FASTMEM ? (h->fastmem ? "Fast VRAM: on" : "Fast VRAM: off")
                                          : i == HOME_ITEM_FASTTEXT ? (gfx_opt_fasttext ? "Fast text: on" : "Fast text: off")
-                                         : i == HOME_ITEM_SETTLE2 ? (gfx_opt_settle2 ? "New settle: on" : "New settle: off")
+                                         : i == HOME_ITEM_SETTLE2 ? (gfx_opt_settle2 ? "New settle: on" : "New settle: on")
                                          : i == HOME_ITEM_VSYNC ? (h->vsync == 1 ? "VSync: bit4" : h->vsync == 3 ? "VSync: vcount" : "VSync: timed") : home_items[i]);
         ptr[i] = items[i];
     }

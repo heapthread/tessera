@@ -8,7 +8,7 @@
 
 int gfx_vsync_allowed = 1;
 int gfx_opt_fasttext = 0;   /* 1: text565 fast path (0cc54dd), default off = 2fb64e1 behaviour */
-int gfx_opt_settle2 = 0;    /* 1: VCount settle accepts one refresh as done (0cc54dd) */
+int gfx_opt_settle2 = 1;    /* 1: VCount settle accepts one refresh as done (0cc54dd) */
 
 /* ---- per-primitive profiling: time spent inside the outermost primitive call, by kind (microseconds, see gfx_us) ---- */
 uint32_t gfx_prof_us[GFX_PROF_N];

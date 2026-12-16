@@ -16,8 +16,6 @@ extern const ui_theme_t ui_theme_dark, ui_theme_light;
 
 void ui_background(gfx_t *g);
 void ui_panel(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int focused);
-/* text directly on the page background gradient (no VRAM read-back) */
-void ui_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s);
 void ui_titlebar(gfx_t *g, const char *title, const char *right);   /* 28 px bar across the screen */
 void ui_button(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, const char *label, int focused);
 void ui_progress(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t value, uint32_t max, uint32_t color);

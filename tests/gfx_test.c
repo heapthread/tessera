@@ -311,7 +311,7 @@ static void check_vsync(void)
     assert(g.method == 3);
     fake_vc = 0; regs[0x54 / 4] = 7;
     run_frames(&g, 3, &el);
-    assert(g.method == 3 && g.fallbacks == 0);   /* a dead counter just degrades to the timed wait */
+    assert(g.method == 0 && g.fallbacks == 1);
     /* 5. disabled */
     vs_reset(regs, a0); fake_bit4 = 1; fake_vc = 1; gfx_vsync_allowed = 0;
     gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
@@ -333,7 +333,6 @@ static void check_damage_bottom(void)
     h.mode_top = h.mode_bot = "HW FLIP"; h.pool_total = 4096;
     gfx_init_double(&g, &f, regs, 0, vb, vc, 1);
     assert(g.hwflip && g.nbuf == 3);
-    g.replace = 1;
     gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
     gfx_dmg_t dmg; gfx_dmg_init(&dmg, 320, 240);
     shown = h; int full_n = 1;

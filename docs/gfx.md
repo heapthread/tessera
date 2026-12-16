@@ -126,3 +126,14 @@ Scrolling dropped to 30-38 fps once both screens used VCount sync: the two scree
 the bottom each blocked for "its" refresh in sequence, so any frame with real work could cost two refreshes. Now only the top screen
 paces the loop. The bottom uses `gfx.replace`: present never waits, a flip that was not applied yet is replaced by the newest frame
 (its buffer is free again; per-buffer damage tracking is unaffected).
+
+## M5 final (code = 3e29c8f behaviour)
+Final M5 code is identical to build 3e29c8f (src files restored from that commit; only docs differ). Hardware-verified by the user on an Old 3DS XL:
+60 fps idle, 58 fps scrolling the home menu, a few missed frames on page changes. Defaults: fast text OFF, new settle ON, fast VRAM ON,
+hw flip triple buffering, VCount sync (top), static logo.
+
+Tried after 3e29c8f and reverted (user measured scrolling 30-38 fps, so they are NOT in the final code):
+- 1154cf6 / a04eed2: VCount never dropped on a "stuck" check, text on gradients blending against the gradient colour (ui_text/gfx_text_grad),
+  fast text default on, benchmark rows for burst/RAM writes. Page-change text dropped 57 -> 26 ms but scrolling fell to 38 fps even with fast text off.
+- 3695b85: bottom screen present without waiting (replace pending flip): no improvement (33 fps).
+Bisect suspect if this is revisited: the change set 3e29c8f..1154cf6 (cause not identified; the user declined further bisecting).

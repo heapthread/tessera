@@ -35,9 +35,7 @@ typedef struct gfx {
     int mirror_b;              /* top screen: also program the right-eye (B) slots */
     uint32_t pend_ready;       /* gfx_ms() value from which the pending flip counts as applied */
     uint32_t frames;
-    int replace;               /* 1: gfx_present does not wait for the previous flip; it replaces a pending one (use for the screen that is not the pacing screen) */
-    int use_bg; uint32_t text_bg;
-    uint32_t gr_top, gr_bot, gr_inv; int32_t gr_y0;   /* gfx_text_grad(): background is a vertical gradient, text blends against its colour at the line centre */   /* gfx_text_bg(): text is blended against this colour instead of reading the screen (fast; only valid on flat backgrounds) */
+    int use_bg; uint32_t text_bg;   /* gfx_text_bg(): text is blended against this colour instead of reading the screen (fast; only valid on flat backgrounds) */
     const char *mode;          /* "HW FLIP", "COPY" or "SINGLE" for on-screen diagnostics */
 } gfx_t;
 
@@ -120,9 +118,6 @@ void gfx_blit_mask1(gfx_t *g, int32_t x, int32_t y, const uint8_t *bits, int32_t
  * it blends against that instead and never reads. gfx_text_bg_off() returns to read-back. */
 void gfx_text_bg(gfx_t *g, uint32_t rgb);
 void gfx_text_bg_off(gfx_t *g);
-/* Text over a vertical gradient drawn with gfx_vgradient(g, 0, y0, w, h, top, bottom): blends against the gradient colour at the line
- * centre (error: a few colour levels across one line) instead of reading VRAM. Ends with gfx_text_bg_off. */
-void gfx_text_grad(gfx_t *g, uint32_t top, uint32_t bottom, int32_t y0, int32_t h);
 
 /* --- text ----------------------------------------------------------------------------------------------------- */
 /* (x,y) is the top-left of the line box. Returns the x after the last glyph. Characters outside ASCII 32..126 show '?'. */

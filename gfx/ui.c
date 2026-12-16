@@ -41,23 +41,14 @@ void ui_panel(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int focused)
     gfx_round_frame(g, x, y, w, h, 6, focused ? t->accent : t->border);
 }
 
-void ui_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s)
-{
-    gfx_text_grad(g, ui_theme->bg_top, ui_theme->bg_bot, 0, (int32_t)g->fb.height);
-    gfx_text(g, f, x, y, rgb, s);
-    gfx_text_bg_off(g);
-}
-
 void ui_titlebar(gfx_t *g, const char *title, const char *right)
 {
     const ui_theme_t *t = ui_theme;
     int32_t w = (int32_t)g->fb.width;
     gfx_vgradient(g, 0, 0, w, 28, gfx_mix(t->panel_hi, 0xFFFFFF, 18), t->panel);
     gfx_hline(g, 0, 28, w, t->accent);
-    gfx_text_grad(g, gfx_mix(t->panel_hi, 0xFFFFFF, 18), t->panel, 0, 28);
     gfx_text(g, &gfx_font_title, 10, 2, t->text, title);
     if (right) gfx_text_right(g, &gfx_font_small, w - 10, 8, t->dim, right);
-    gfx_text_bg_off(g);
 }
 
 void ui_button(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, const char *label, int focused)

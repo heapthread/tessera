@@ -36,6 +36,17 @@ third buffer, so drawing overlaps the refresh wait. `gfx_present` never replaces
 the margin is 18 ms (one 16.7 ms refresh plus timer granularity), so the cap is about 55 fps. Because buffers are now up to three frames old, `gfx_dmg_collect`
 returns all damage since the target buffer was last drawn. Slowly changing numbers on the home screen are sampled twice a second so they do not dirty the screen every frame.
 
+### Locking to 60 fps (third hardware run: 52 idle, 36 in menus)
+* **Real vblank instead of the 18 ms timer.** PDC register 0x78 bit 17 is the VBlank status flag (3dbrew: write 1 to acknowledge). At startup `gfx_set_vsync` *probes* it:
+  acknowledge must clear it, it must come back twice, 12-22 ms apart. Nothing is enabled (no interrupt). If the probe fails, or the flag later stops arriving (60 ms),
+  the layer silently falls back to the timed 18 ms rule. A flip request is one register write that also acknowledges the flag; the flip counts as applied when the flag is set again
+  (the old buffer is no longer scanned out during vblank). Result: one flip per refresh, so 60 fps if a frame is drawn in under about 15 ms. Menu item "VSync" and the boot-free toggle switch between polled and timed.
+* **The bottom screen is damage tracked too** (`home_dirty_bottom`): moving the menu highlight repaints two rows, scrolling repaints the list area, not the whole 320x240 screen. A frame in which the bottom screen did not change does not flip it.
+* Gradients write two 565 pixels / four RGB8 pixels per store.
+* **Stats**: FPS row shows `LATE n` (frames whose interval was 19 ms or more since the home screen started), FRAME row shows the last and the worst interval of the last 2 s (`MAX`); turns yellow when over 18 ms.
+  The REDRAW row ends in `VS` (vblank polled) or `TM` (timed).
+Full-screen changes (page switches, theme) still repaint a whole screen in one frame and may show as one late frame.
+
 ## API summary
 `gfx_fill`, `gfx_fill_alpha`, `gfx_vgradient`, `gfx_hline/vline/frame`, `gfx_round_fill/frame`, `gfx_disc`, `gfx_blit_argb`, `gfx_blit_mask1`,
 `gfx_clip/noclip`, `gfx_text*` (three antialiased proportional fonts: small 11 px, normal 14 px, title 22 px bold; DejaVu Sans, Bitstream Vera licence).

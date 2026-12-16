@@ -28,6 +28,7 @@ typedef struct gfx {
     int hwflip;                /* 1: present() flips PDC registers; 0: present() copies to the front buffer */
     volatile uint32_t *pdc;    /* PDC register block (NULL on the host) */
     int is_top;
+    int vsync;                 /* 1: flips are confirmed by the polled VBlank flag (locks to the real refresh); 0: timed (18 ms) */
     int mirror_b;              /* top screen: also program the right-eye (B) slots */
     uint32_t pend_ready;       /* gfx_ms() value from which the pending flip counts as applied */
     uint32_t frames;
@@ -50,6 +51,9 @@ void gfx_set_hwflip(gfx_t *g, int allow_hwflip);
 /* Selects a draw target that is safe to write (waits for a free buffer if there is none). Call before drawing each frame;
  * the target's content is from an earlier frame (g->di tells which buffer: see home screen for damage tracking). */
 void gfx_begin(gfx_t *g);
+extern int gfx_vsync_allowed;   /* default 1: gfx_init_double probes the VBlank flag; set 0 before init to stay timed */
+extern void (*gfx_pdc_write_hook)(volatile uint32_t *regs, uint32_t off, uint32_t val);   /* tests only */
+void gfx_set_vsync(gfx_t *g, int on);   /* on: probe and use the VBlank flag if it behaves; off: timed */
 /* Waits until the last flip has been applied, so gfx_front_fb() is exact. */
 void gfx_sync(gfx_t *g);
 /* Makes the drawn frame visible. */

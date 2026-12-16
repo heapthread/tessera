@@ -3,6 +3,14 @@
 
 #define PDC_B_ADDR1 0x94u   /* 3dbrew GPU/External_Registers: framebuffer B first/second address (top screen right eye) */
 #define PDC_B_ADDR2 0x98u
+#define PDC_VBLANK  (1u << 17)   /* 3dbrew GPU/External_Registers, PDC 0x78: bit 17 = VBlank status, write 1 to acknowledge (bit 0 = select) */
+
+int gfx_vsync_allowed = 1;
+void (*gfx_pdc_write_hook)(volatile uint32_t *regs, uint32_t off, uint32_t val);   /* host test: models write-1-to-clear */
+static void pdc_write(volatile uint32_t *regs, uint32_t off, uint32_t v)
+{
+    if (gfx_pdc_write_hook) gfx_pdc_write_hook(regs, off, v); else regs[off / 4] = v;
+}
 
 static inline uint32_t div255(uint32_t v) { v += 128; return (v + (v >> 8)) >> 8; }
 static inline int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
@@ -97,12 +105,47 @@ void gfx_init_double(gfx_t *g, const fb_t *front, volatile uint32_t *pdc, int is
     if (g->nbuf == 3) copy_words(spare1, front->base, bytes);
     g->fb.base = spare0;
     reset_clip(g);
+    if (hw && gfx_vsync_allowed) gfx_set_vsync(g, 1);
 }
 
-/* A pending flip has been applied by the hardware once one refresh has passed (timer based: no vblank interrupt used). */
+/* Is the VBlank status flag really usable? Acknowledge it, then it must come back twice, about one refresh (12..22 ms) apart.
+ * Only status bits are read and acknowledged; nothing is enabled (no interrupt). */
+static int vsync_probe(gfx_t *g)
+{
+    volatile uint32_t *p = g->pdc;
+    uint32_t t[2];
+    for (int k = 0; k < 2; k++) {
+        pdc_write(p, PDC_FB_SELECT, (uint32_t)g->slot | PDC_VBLANK);
+        if (p[PDC_FB_SELECT / 4] & PDC_VBLANK) return 0;      /* acknowledging does not clear it: not usable */
+        uint32_t t0 = gfx_ms(), n = 0;
+        while ((p[PDC_FB_SELECT / 4] & PDC_VBLANK) == 0) {
+            if ((uint32_t)(gfx_ms() - t0) > 40u) return 0;
+            gfx_sleep_ms(0);                               /* yield only: millisecond resolution is enough to see a 16 ms period */
+            if (++n > 2000000u) return 0;
+        }
+        t[k] = gfx_ms();
+    }
+    uint32_t d = t[1] - t[0];
+    return d >= 12u && d <= 22u;
+}
+
+void gfx_set_vsync(gfx_t *g, int on)
+{
+    gfx_sync(g);
+    g->vsync = on && g->hwflip && g->pdc && vsync_probe(g);
+}
+
+/* A pending flip has been applied once the LCD has passed a vblank after our register write (polled), or, if the flag is not
+ * usable, once one refresh plus margin has elapsed on the timer. Both mean the old front buffer is no longer being read. */
 static void settle(gfx_t *g)
 {
-    if (g->pend >= 0 && (int32_t)(gfx_ms() - g->pend_ready) >= 0) { g->disp = g->pend; g->slot ^= 1; g->pend = -1; }
+    if (g->pend < 0) return;
+    int done;
+    if (g->vsync) {
+        done = (g->pdc[PDC_FB_SELECT / 4] & PDC_VBLANK) != 0;
+        if (!done && (int32_t)(gfx_ms() - g->pend_ready) >= 60) { g->vsync = 0; done = 1; }   /* flag stopped working: fall back to timing */
+    } else done = (int32_t)(gfx_ms() - g->pend_ready) >= 0;
+    if (done) { g->disp = g->pend; g->slot ^= 1; g->pend = -1; }
 }
 
 void gfx_sync(gfx_t *g)
@@ -183,11 +226,14 @@ void gfx_present(gfx_t *g)
     uint32_t addr = (uint32_t)(uintptr_t)g->buf[g->di];
     volatile uint32_t *p = g->pdc;
     drain();
-    p[(back ? PDC_FB_A_ADDR2 : PDC_FB_A_ADDR1) / 4] = addr;
-    if (g->mirror_b) p[(back ? PDC_B_ADDR2 : PDC_B_ADDR1) / 4] = addr;
-    p[PDC_FB_SELECT / 4] = (uint32_t)back;            /* takes effect at the next vertical blank */
+    pdc_write(p, back ? PDC_FB_A_ADDR2 : PDC_FB_A_ADDR1, addr);
+    if (g->mirror_b) pdc_write(p, back ? PDC_B_ADDR2 : PDC_B_ADDR1, addr);
+    drain();
+    /* select takes effect at the next vertical blank; the same write acknowledges the VBlank flag, so the next time it is set
+     * a blank has certainly happened after the flip request */
+    pdc_write(p, PDC_FB_SELECT, (uint32_t)back | (g->vsync ? PDC_VBLANK : 0u));
     g->pend = g->di;
-    g->pend_ready = gfx_ms() + 18u;                   /* one refresh (16.7 ms) plus a millisecond of timer granularity */
+    g->pend_ready = gfx_ms() + 18u;                   /* timed fallback: one refresh (16.7 ms) plus a millisecond of timer granularity */
 }
 
 fb_t gfx_front_fb(const gfx_t *g)
@@ -295,7 +341,23 @@ void gfx_vgradient(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_
     for (int32_t i = x0; i < x1; i++) {
         uint8_t *p = f->base + (uint32_t)i * f->stride + (f->height - (uint32_t)y1) * f->bpp;
         if (f->bpp == 4 && al4) { uint32_t *w4 = (uint32_t *)p; for (int32_t k = 0; k < n; k++) w4[k] = rowc[k]; }
-        else if (f->bpp == 2) { uint16_t *w2 = (uint16_t *)p; for (int32_t k = 0; k < n; k++) w2[k] = (uint16_t)rowc[k]; }
+        else if (f->bpp == 2) {
+            int32_t k = 0;
+            if (((uintptr_t)p & 2u) && n) { *(uint16_t *)p = (uint16_t)rowc[0]; k = 1; }
+            uint32_t *w4 = (uint32_t *)(p + 2 * k);
+            for (; k + 1 < n; k += 2) *w4++ = (rowc[k] & 0xFFFFu) | (rowc[k + 1] << 16);       /* two pixels per store */
+            if (k < n) *(uint16_t *)w4 = (uint16_t)rowc[k];
+        } else if (f->bpp == 3 && al4) {
+            int32_t k = 0;
+            while (k < n && ((uintptr_t)p & 3u)) { uint32_t v = rowc[k++]; p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p += 3; }
+            uint32_t *w4 = (uint32_t *)p;
+            for (; k + 3 < n; k += 4) {                                                          /* four pixels = three words */
+                uint32_t c0 = rowc[k] & 0xFFFFFFu, c1 = rowc[k + 1] & 0xFFFFFFu, c2 = rowc[k + 2] & 0xFFFFFFu, c3 = rowc[k + 3] & 0xFFFFFFu;
+                w4[0] = c0 | (c1 << 24); w4[1] = (c1 >> 8) | (c2 << 16); w4[2] = (c2 >> 16) | (c3 << 8); w4 += 3;
+            }
+            p = (uint8_t *)w4;
+            for (; k < n; k++, p += 3) { uint32_t v = rowc[k]; p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); }
+        }
         else for (int32_t k = 0; k < n; k++, p += f->bpp) {
             uint32_t v = rowc[k];
             if (f->bpp == 4) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }

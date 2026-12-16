@@ -85,16 +85,26 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     h.nbuf_top = gt.nbuf;
     h.pool_total = pa_total();
     shown = h;
-    gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
-    static gfx_dmg_t dmg;
+    gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT], curb[HOME_MAX_RECTS], todob[GFX_DMG_OUT];
+    static gfx_dmg_t dmg, dmgb;
     gfx_dmg_init(&dmg, 400, 240);
-    int full_n = 2, bot_dirty = 2, bench_pending = 0, quit = 0;
-    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0;
+    gfx_dmg_init(&dmgb, 320, 240);
+    h.vsync = gt.vsync;
+    home_t shown_b = h;
+    int full_n = 1, full_b = 1, bench_pending = 0, quit = 0;
+    uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
 
     while (!quit) {
         uint32_t t0 = arm11_ms;
+        if (last_t0) {                                              /* frame interval statistics (60 Hz = 16.7 ms) */
+            uint32_t iv = t0 - last_t0;
+            if (iv > w_max) w_max = iv;
+            if (iv >= 19u) late++;
+        }
+        last_t0 = t0;
+        if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; w_max = 0; }
         gfx_begin(&gt);
         uint32_t t1 = arm11_ms;
         lv_wait = t1 - t0;
@@ -102,8 +112,10 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         if ((uint32_t)(t0 - slow_t0) >= 500u || h.frame == 1) {      /* slowly changing numbers are sampled twice a second so they do not dirty the screen every frame */
             slow_t0 = t0; h.pool_free = pa_free_count(); h.switches = sched_switches();
             h.wait_ms = lv_wait; h.draw_ms = lv_draw; h.present_ms = lv_pres; h.bot_ms = lv_bot; h.dirty_px = lv_px; h.frame_ms = lv_frame; h.fps = lv_fps;
+            h.late = late; h.vsync = gt.vsync;
         }
-        if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); bot_dirty = 2; full_n = 2; }
+        if (bench_pending) { bench_pending = 0; home_bench(&gt, &h); full_b = 1; full_n = 1; }
+        home_scroll(&h);
 
         int n = home_dirty_top(&shown, &h, full_n > 0, cur);
         int m = gfx_dmg_collect(&dmg, gt.di, cur, n, todo);   /* what changed since this buffer was last drawn */
@@ -115,27 +127,34 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         lv_px = area(todo, m);
         uint32_t t2 = arm11_ms;
         lv_draw = t2 - t1;
+
+        /* bottom screen: also damage tracked, drawn before the top is presented so that both flips are requested together */
+        uint32_t tb = arm11_ms;
+        gfx_begin(&gb);
+        int nb = home_dirty_bottom(&shown_b, &h, full_b > 0, curb);
+        int mb = gfx_dmg_collect(&dmgb, gb.di, curb, nb, todob);
+        for (int i = 0; i < mb; i++) {
+            gfx_clip(&gb, todob[i].x, todob[i].y, todob[i].w, todob[i].h);
+            home_draw_bottom(&gb, &h);
+        }
+        gfx_noclip(&gb);
+        shown_b = h;
+        lv_bot = arm11_ms - tb;
+
+        uint32_t t3 = arm11_ms;
         gfx_present_rects(&gt, cur, n);
-        lv_pres = arm11_ms - t2;
+        if (mb || !gb.hwflip) gfx_present_rects(&gb, curb, nb);   /* nothing changed on the bottom: no flip */
+        lv_pres = arm11_ms - t3;
         shown = h;
         if (full_n) full_n--;
-
-        uint32_t tb = arm11_ms;
-        if (bot_dirty) {
-            gfx_begin(&gb);
-            home_draw_bottom(&gb, &h);
-            gfx_present(&gb);
-            if (!gb.hwflip) bot_dirty = 0; else bot_dirty--;   /* with flipping both buffers need the new picture */
-        }
-        lv_bot = arm11_ms - tb;
+        if (full_b) full_b--;
 
         uint32_t k = keys(), e = k & ~prev;
         prev = k;
         if (h.page == HOME_PAGE_MENU) {
-            if (e & KEY_DOWN) { h.sel = h.sel + 1 == HOME_ITEM_COUNT ? 0 : h.sel + 1; bot_dirty = 2; }
-            if (e & KEY_UP)   { h.sel = h.sel == 0 ? HOME_ITEM_COUNT - 1 : h.sel - 1; bot_dirty = 2; }
+            if (e & KEY_DOWN) h.sel = h.sel + 1 == HOME_ITEM_COUNT ? 0 : h.sel + 1;
+            if (e & KEY_UP)   h.sel = h.sel == 0 ? HOME_ITEM_COUNT - 1 : h.sel - 1;
             if (e & KEY_A) {
-                bot_dirty = 2;
                 switch (h.sel) {
                 case HOME_ITEM_SD: quit = 1; break;
                 case HOME_ITEM_MONITOR: {
@@ -145,33 +164,38 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                     kgfx_top = 0; kgfx_bot = 0; gfx_home_active = 0;
                     kmon_run(&a, &b);                               /* returns on START */
                     kgfx_top = &gt; kgfx_bot = &gb; gfx_home_active = 1;
-                    prev = keys(); full_n = 2;
+                    prev = keys(); full_n = 1; full_b = 1;
                     break;
                 }
                 case HOME_ITEM_GFX: h.page = HOME_PAGE_GFX; h.bench_valid = 0; bench_pending = 1; break;
-                case HOME_ITEM_THEME: ui_theme = ui_theme == &ui_theme_dark ? &ui_theme_light : &ui_theme_dark; full_n = 2; break;
+                case HOME_ITEM_THEME: ui_theme = ui_theme == &ui_theme_dark ? &ui_theme_light : &ui_theme_dark; full_n = 1; full_b = 1; break;
                 case HOME_ITEM_PRESENT: {
                     int to_hw = !gt.hwflip;
                     gfx_set_hwflip(&gt, to_hw); gfx_set_hwflip(&gb, to_hw);
-                    h.mode_top = gt.mode; h.mode_bot = gb.mode; full_n = 2;
+                    h.mode_top = gt.mode; h.mode_bot = gb.mode; h.vsync = gt.vsync; full_n = 1; full_b = 1;
                     break;
                 }
                 case HOME_ITEM_FASTMEM:
                     h.fastmem = !h.fastmem; set_fastmem(&ft, &fbt, h.fastmem);
-                    full_n = 2;
+                    full_n = 1; full_b = 1;
+                    break;
+                case HOME_ITEM_VSYNC:
+                    gfx_vsync_allowed = !gt.vsync;
+                    gfx_set_vsync(&gt, gfx_vsync_allowed); gfx_set_vsync(&gb, gfx_vsync_allowed);
+                    h.vsync = gt.vsync; full_n = 1; full_b = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
                 }
             }
         } else {
-            if (e & KEY_B) { h.page = HOME_PAGE_MENU; bot_dirty = 2; }
-            if (h.page == HOME_PAGE_GFX && (e & KEY_A)) { h.bench_valid = 0; bench_pending = 1; bot_dirty = 2; }
+            if (e & KEY_B) { h.page = HOME_PAGE_MENU; }
+            if (h.page == HOME_PAGE_GFX && (e & KEY_A)) { h.bench_valid = 0; bench_pending = 1; }
         }
 
         fps_n++;
         if ((uint32_t)(arm11_ms - fps_t0) >= 1000u) { lv_fps = fps_n; fps_n = 0; fps_t0 = arm11_ms; }
         lv_frame = arm11_ms - t0;
-        if (lv_frame < 16) thread_sleep(16 - lv_frame); else thread_sleep(1);
+        if (!gt.hwflip) { if (lv_frame < 16) thread_sleep(16 - lv_frame); else thread_sleep(1); }   /* hw flip: presenting waits for the refresh, which paces the loop */
     }
 
     gfx_sync(&gt); gfx_sync(&gb);

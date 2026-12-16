@@ -10,8 +10,20 @@
 #include "hw/lcd.h"
 
 static uint32_t now_ms;
+/* fake PDC vblank flag: set every 17 ms of fake time while fake_regs is attached; write-1-to-clear unless fake_sticky */
+static uint32_t *fake_regs; static int fake_sticky; static uint32_t fake_period = 17;
 uint32_t gfx_ms(void) { return now_ms; }
-void gfx_sleep_ms(uint32_t ms) { now_ms += ms; }
+void gfx_sleep_ms(uint32_t ms)
+{
+    uint32_t t = now_ms + (ms ? ms : 1);
+    if (fake_regs) for (uint32_t m = now_ms + 1; m <= t; m++) if (m % fake_period == 0) fake_regs[0x78 / 4] |= 1u << 17;
+    now_ms = t;
+}
+static void fake_write(volatile uint32_t *regs, uint32_t off, uint32_t v)
+{
+    if (off == 0x78) { uint32_t cur = regs[off / 4]; regs[off / 4] = (v & 1u) | (cur & (1u << 17) & ~(fake_sticky ? 0u : v)); }
+    else regs[off / 4] = v;
+}
 uint32_t gfx_selftest_hash(uint8_t *scratch);
 
 static fb_t mk(uint32_t fmt, uint32_t w, uint32_t h, uint8_t *mem)
@@ -86,6 +98,26 @@ static void check_gfx(uint32_t fmt)
     gfx_text(&g, &gfx_font_title, 20, 100, 0xFFFFFF, "WWWW");
     gfx_noclip(&g);
     for (int32_t y = 0; y < 240; y++) for (int32_t x = 30; x < 400; x++) assert(gfx_getpixel(&g, x, y) == 0);
+}
+
+static void check_gradient_align(uint32_t fmt)
+{
+    static uint8_t a[400 * 240 * 4 + 16], b[400 * 240 * 4 + 16];
+    fb_t fa = mk(fmt, 400, 240, a + 8), gen_ref;
+    gfx_t ga; gfx_init_single(&ga, &fa);
+    gfx_vgradient(&ga, 0, 0, 400, 240, 0x203060, 0xF0A010);
+    gfx_vgradient(&ga, 10, 7, 33, 101, 0x203060, 0xF0A010);
+    gen_ref = fa;
+    for (int off = 1; off < 4; off++) {
+        if (fmt == PDC_FMT_RGB565 && (off & 1)) continue;      /* 16-bit pixels are always 2-byte aligned on the 3DS */
+        fb_t fb_ = mk(fmt, 400, 240, b + 8 + off);
+        gfx_t gb; gfx_init_single(&gb, &fb_);
+        memset(b, 0, sizeof b);
+        gfx_vgradient(&gb, 0, 0, 400, 240, 0x203060, 0xF0A010);
+        gfx_vgradient(&gb, 10, 7, 33, 101, 0x203060, 0xF0A010);
+        for (int32_t x = 0; x < 400; x += 37) for (int32_t y = 0; y < 240; y++) assert(gfx_getpixel(&ga, x, y) == gfx_getpixel(&gb, x, y));
+    }
+    (void)gen_ref;
 }
 
 static void check_double(void)
@@ -229,12 +261,86 @@ static void render_all(const char *dir)
 
 static uint8_t scratch_mem[400 * 240 * 3 + 320 * 240 * 2] __attribute__((aligned(4)));
 
+static void check_vsync(void)
+{
+    static uint8_t va[400 * 240 * 2], vb[400 * 240 * 2], vc[400 * 240 * 2];
+    uint32_t regs[0x100 / 4] = {0};
+    fb_t f = mk(PDC_FMT_RGB565, 400, 240, va);
+    uint32_t a0 = (uint32_t)(uintptr_t)va;
+    regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0;
+    gfx_pdc_write_hook = fake_write; fake_regs = regs;
+    gfx_t g;
+    /* working flag: probe succeeds and presenting locks to it: one flip per refresh, no waiting beyond that */
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.hwflip && g.vsync);
+    uint32_t t0 = now_ms;
+    for (int i = 0; i < 100; i++) { gfx_begin(&g); gfx_clear(&g, (uint32_t)i * 0x010203u); gfx_present(&g); }
+    uint32_t el = now_ms - t0;
+    assert(el >= 99 * 17 && el <= 101 * 17 + 3);          /* 100 frames in 100 refreshes (60 fps) */
+    /* sticky flag (acknowledge does not clear it): probe must reject it and fall back to timing */
+    fake_sticky = 1; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 1u << 17;
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.hwflip && !g.vsync);
+    /* flag that never comes: probe rejects */
+    fake_sticky = 0; fake_regs = 0; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 0;
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.hwflip && !g.vsync);
+    /* flag that stops working later: settle falls back to timing instead of hanging */
+    fake_regs = regs; regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = regs[0x94 / 4] = regs[0x98 / 4] = a0; regs[0x78 / 4] = 0;
+    gfx_init_double(&g, &f, regs, 1, vb, vc, 1);
+    assert(g.vsync);
+    fake_regs = 0;
+    gfx_begin(&g); gfx_present(&g); gfx_begin(&g); gfx_present(&g);
+    assert(!g.vsync);
+    gfx_pdc_write_hook = 0; fake_regs = 0;
+}
+
+static void check_damage_bottom(void)
+{
+    static uint8_t va[320 * 240 * 2], vb[320 * 240 * 2], vc[320 * 240 * 2], ref[320 * 240 * 2];
+    uint32_t regs[0x100 / 4] = {0};
+    gfx_vsync_allowed = 0;
+    fb_t f = mk(PDC_FMT_RGB565, 320, 240, va);
+    uint32_t a0 = (uint32_t)(uintptr_t)va;
+    regs[PDC_FB_A_ADDR1 / 4] = regs[PDC_FB_A_ADDR2 / 4] = a0;
+    gfx_t g, full; fb_t fr = mk(PDC_FMT_RGB565, 320, 240, ref); gfx_init_single(&full, &fr);
+    home_t h, shown; memset(&h, 0, sizeof h);
+    h.mode_top = h.mode_bot = "HW FLIP"; h.pool_total = 4096;
+    gfx_init_double(&g, &f, regs, 0, vb, vc, 1);
+    assert(g.hwflip && g.nbuf == 3);
+    gfx_rect_t cur[HOME_MAX_RECTS], todo[GFX_DMG_OUT];
+    gfx_dmg_t dmg; gfx_dmg_init(&dmg, 320, 240);
+    shown = h; int full_n = 1;
+    for (int fi = 0; fi < 150; fi++) {
+        if (fi % 5 == 0) h.sel = (h.sel + 1) % HOME_ITEM_COUNT;
+        if (fi % 17 == 3) h.sel = h.sel ? h.sel - 1 : HOME_ITEM_COUNT - 1;
+        if (fi == 60) { h.page = HOME_PAGE_GFX; }
+        if (fi == 80) { h.page = HOME_PAGE_MENU; }
+        if (fi == 100) { ui_theme = &ui_theme_light; full_n = 1; }
+        home_scroll(&h);
+        gfx_begin(&g);
+        int n = home_dirty_bottom(&shown, &h, full_n > 0, cur);
+        int m = gfx_dmg_collect(&dmg, g.di, cur, n, todo);
+        for (int i = 0; i < m; i++) { gfx_clip(&g, todo[i].x, todo[i].y, todo[i].w, todo[i].h); home_draw_bottom(&g, &h); }
+        gfx_noclip(&g);
+        if (n) gfx_present_rects(&g, cur, n);
+        shown = h; if (full_n) full_n--;
+        gfx_sync(&g);
+        home_draw_bottom(&full, &h);
+        assert(memcmp(gfx_front_fb(&g).base, ref, sizeof ref) == 0);
+    }
+    ui_theme = &ui_theme_dark; gfx_vsync_allowed = 1;
+}
+
 int main(int argc, char **argv)
 {
     check_fill_vs_put(PDC_FMT_RGBA8); check_fill_vs_put(PDC_FMT_RGB8); check_fill_vs_put(PDC_FMT_RGB565);
     check_gfx(PDC_FMT_RGBA8); check_gfx(PDC_FMT_RGB8); check_gfx(PDC_FMT_RGB565);
+    check_gradient_align(PDC_FMT_RGB8); check_gradient_align(PDC_FMT_RGB565); check_gradient_align(PDC_FMT_RGBA8);
     check_double();
     check_damage(1, 1); check_damage(1, 0); check_damage(0, 0);
+    check_damage_bottom();
+    check_vsync();
     render_all(argc > 1 ? argv[1] : "build");
     printf("GFXHASH %08X\n", gfx_selftest_hash(scratch_mem));
     puts("gfx_test ok");

@@ -4,12 +4,14 @@
 #include "ui.h"
 
 enum { HOME_PAGE_MENU = 0, HOME_PAGE_GFX = 1, HOME_PAGE_ABOUT = 2 };
-enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
+enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
 
 #define HOME_BENCH_N 7
 typedef struct {
     uint32_t ms, sec, frame, fps, frame_ms, present_ms;
     uint32_t wait_ms, draw_ms, bot_ms, dirty_px;   /* last frame: waiting for the old front buffer, drawing, bottom screen, redrawn pixels */
+    uint32_t worst_ms, late;               /* worst frame interval over the last 2 s; frames since start that took >= 19 ms */
+    int vsync;                             /* top screen: flips confirmed by the polled VBlank flag */
     int nbuf_top;                          /* 2 = double, 3 = triple buffering of the top screen */
     int fastmem;                           /* framebuffers mapped write-combining */
     int page, sel;
@@ -27,6 +29,9 @@ void home_draw_top(gfx_t *g, const home_t *h);
  * Drawing is always "clip to the rect, draw the whole scene", so cost is proportional to the rect area. */
 #define HOME_MAX_RECTS 8
 int home_dirty_top(const home_t *prev, const home_t *cur, int full, gfx_rect_t *out);
+int home_dirty_bottom(const home_t *prev, const home_t *cur, int full, gfx_rect_t *out);
+/* Brings h->top (first visible menu row) in line with h->sel; call before home_dirty_bottom / home_draw_bottom. */
+void home_scroll(home_t *h);
 void home_draw_bottom(gfx_t *g, home_t *h);
 /* Runs the drawing benchmarks on g (the top screen's draw target) and stores timings in h->bench. */
 void home_bench(gfx_t *g, home_t *h);

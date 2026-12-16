@@ -107,13 +107,14 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, missed = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
-    uint32_t ct_prev = 0, sw_prev = 0;
+    uint32_t ct_prev = 0, sw_prev = 0, hl[6] = { 0 };
     uint32_t pt[GFX_PROF_N + 3], pb[GFX_PROF_N + 3], wt[GFX_PROF_N + 3] = { 0 }, wb[GFX_PROF_N + 3] = { 0 };
 
     while (!quit) {
         uint32_t t0 = arm11_ms;
         if (last_t0) {                                              /* frame interval statistics (60 Hz = 16.7 ms) */
             uint32_t iv = t0 - last_t0;
+            hl[iv <= 16u ? 0 : iv <= 19u ? iv - 16u : iv <= 24u ? 4 : 5]++;
             if (iv > w_max) { w_max = iv; wf_d = lv_draw; wf_b = lv_bot; wf_p = lv_pres; }   /* components of the frame that just ended */
             if (iv >= 19u) {
                 if (iv >= 25u) {
@@ -232,6 +233,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                 case HOME_ITEM_RESET:
                     late = 0; missed = 0; h.missed = 0; h.preempted = 0; late_heavy = 0; w_max = 0; gt.fallbacks = 0; gb.fallbacks = 0;
                     for (int q = 0; q < 5; q++) h.lc[q] = 0;
+                    for (int q = 0; q < 6; q++) { h.hist[q] = 0; hl[q] = 0; }
                     h.late = 0; h.late_heavy = 0; full_b = 1; full_n = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;

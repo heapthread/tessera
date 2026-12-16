@@ -174,8 +174,8 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         b[0] = 0; ui_cat(b, sizeof b, "WORST "); ui_catu(b, sizeof b, h->worst_ms); ui_cat(b, sizeof b, " MS = DRAW "); ui_catu(b, sizeof b, h->wf_draw);
         ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->wf_bot); ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->wf_pres);
         gfx_text(g, SM, 12, 115, t->dim, b);
-        b[0] = 0; ui_cat(b, sizeof b, "LATE BY WAIT "); ui_catu(b, sizeof b, h->lc[0]); ui_cat(b, sizeof b, " TOP "); ui_catu(b, sizeof b, h->lc[1]); ui_cat(b, sizeof b, " BOT "); ui_catu(b, sizeof b, h->lc[2]);
-        ui_cat(b, sizeof b, " PRES "); ui_catu(b, sizeof b, h->lc[3]); ui_cat(b, sizeof b, " OTHER "); ui_catu(b, sizeof b, h->lc[4]);
+        b[0] = 0; ui_cat(b, sizeof b, "MS <=16:"); ui_catu(b, sizeof b, h->hist[0]); ui_cat(b, sizeof b, " 17:"); ui_catu(b, sizeof b, h->hist[1]); ui_cat(b, sizeof b, " 18:"); ui_catu(b, sizeof b, h->hist[2]);
+        ui_cat(b, sizeof b, " 19:"); ui_catu(b, sizeof b, h->hist[3]); ui_cat(b, sizeof b, " 20-24:"); ui_catu(b, sizeof b, h->hist[4]); ui_cat(b, sizeof b, " 25+:"); ui_catu(b, sizeof b, h->hist[5]);
         gfx_text(g, SM, 12, 128, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "MISS "); ui_catu(b, sizeof b, h->miss[0]); ui_cat(b, sizeof b, "MS W "); ui_catu(b, sizeof b, h->miss[1]); ui_cat(b, sizeof b, " T "); ui_catu(b, sizeof b, h->miss[2]);
         ui_cat(b, sizeof b, " B "); ui_catu(b, sizeof b, h->miss[3]); ui_cat(b, sizeof b, " P "); ui_catu(b, sizeof b, h->miss[4]); ui_cat(b, sizeof b, " CPU "); ui_catu(b, sizeof b, h->miss[5]);
@@ -296,7 +296,7 @@ int home_dirty_bottom(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
     if (c->page == HOME_PAGE_ABOUT) {
         if (p->preempted != c->preempted || p->miss[0] != c->miss[0] || p->late != c->late || p->missed != c->missed || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
             { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
-        for (int i = 0; i < 5; i++) if (p->lc[i] != c->lc[i]) { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
+        for (int i = 0; i < 6; i++) if (p->hist[i] != c->hist[i]) { o[0] = (gfx_rect_t){ 0, 82, 320, 58 }; return 1; }
         for (int i = 0; i < HOME_PF_N; i++) if (p->pf_b[i] != c->pf_b[i] || p->pf_t[i] != c->pf_t[i]) { o[0] = (gfx_rect_t){ 0, 164, 320, 54 }; return 1; }
         return 0;
     }

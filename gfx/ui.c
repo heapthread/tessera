@@ -108,6 +108,16 @@ void ui_list(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t rowh, int32_t ro
     }
 }
 
+void ui_scrollbar(gfx_t *g, int32_t x, int32_t y, int32_t th, int32_t rows, int32_t n, int32_t top)
+{
+    const ui_theme_t *t = ui_theme;
+    if (n <= rows) return;
+    int32_t bh = (int32_t)udiv((uint32_t)(th * rows), (uint32_t)n); if (bh < 12) bh = 12;
+    int32_t by = y + (int32_t)udiv((uint32_t)((th - bh) * top), (uint32_t)(n - rows));
+    gfx_round_fill(g, x, y, 4, th, 2, t->panel);
+    gfx_round_fill(g, x, by, 4, bh, 2, t->dim);
+}
+
 void ui_key_value(gfx_t *g, int32_t x, int32_t y, int32_t w, const char *key, const char *value, uint32_t vcolor)
 {
     gfx_text_bg(g, ui_theme->panel);                         /* only used inside cards */

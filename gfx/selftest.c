@@ -16,8 +16,17 @@ uint32_t gfx_selftest_hash(uint8_t *scratch)
     home_t h = { 0 };
     h.ms = 83000; h.sec = 83; h.frame = 5000; h.fps = 52; h.frame_ms = 19; h.present_ms = 1; h.mode_top = "HW FLIP"; h.mode_bot = "COPY";
     h.pool_total = 4096; h.pool_free = 3880; h.switches = 123456; h.sel = 2;
+    static uint16_t icon2[24 * 24];
+    for (uint32_t i = 0; i < 24 * 24; i++) icon2[i] = (uint16_t)(((i & 31u) << 11) | ((i >> 3) << 5) | (i & 7u));
+    static const home_app_row_t rows[3] = {
+        { "Hello (built-in)", "Tessera app  built in", "Tessera app", "builtin:hello", "Runs from the firmware image", 0, 1, 1 },
+        { "My Tool", "Homebrew  14 KB", "Homebrew (3DSX)", "/3ds/Tool.3dsx", "14 KB", icon2, 2, 0 },
+        { "Title 000400000004a000", "Installed title", "Installed title", "", "Title ID 000400000004a000", 0, 3, 0 },
+    };
+    static home_apps_t av = { 1, APPS_SCAN_DONE, APPS_RUN_OK, 3, 1, 1, 1, rows, "3 entries", "Finished: exit code 0", "ran for 812 ms", { "Hello from a Tessera app!", "42 = 42 ok" }, 2 };
+    h.apps = &av; h.asel = 1; h.sd_busy = 1; h.touch_on = 1;
     uint32_t hash = 2166136261u;
-    for (int pg = 0; pg < 3; pg++) {
+    for (int pg = 0; pg < 4; pg++) {
         h.page = pg;
         ui_theme = (pg & 1) ? &ui_theme_light : &ui_theme_dark;
         home_draw_top(&gt, &h); home_draw_bottom(&gb, &h);

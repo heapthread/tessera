@@ -22,6 +22,8 @@ void ui_progress(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t 
 void ui_badge(gfx_t *g, int32_t x, int32_t y, const char *label, uint32_t color);   /* returns nothing; width = text + 12 */
 /* Scrolling list. items: n strings; sel: selected index; *top is the first visible row (updated to keep sel visible). */
 void ui_list(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t rowh, int32_t rows, const char *const *items, int32_t n, int32_t sel, int32_t *top);
+/* Scroll bar for a list of n rows of which `rows` are visible and `top` is the first; occupies the column at x (4 px wide), th px tall. */
+void ui_scrollbar(gfx_t *g, int32_t x, int32_t y, int32_t th, int32_t rows, int32_t n, int32_t top);
 void ui_key_value(gfx_t *g, int32_t x, int32_t y, int32_t w, const char *key, const char *value, uint32_t vcolor);
 
 /* tiny string builders (no libc, no division) */

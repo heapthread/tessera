@@ -31,10 +31,10 @@ Fault status codes checked by the self-test: `0xF` page permission, `0xD` sectio
 - IRQ-off critical sections protect all kernel structures. Semaphores (priority ordered wait queue) and a mutex built on them. **No priority inheritance** (known limitation). `thread_join` returns the exit code and frees the thread; detached threads are reaped by the idle thread.
 - Context frame, 17 words (68 bytes) on the thread's SVC stack, identical for IRQ, SVC, abort and voluntary switches: `[0]` user sp, `[1]` lr, `[2..14]` r0-r12, `[15]` pc, `[16]` cpsr (`boot/arm11_vectors.S`, `kernel/ctx.S`). Switching threads is switching the stack pointer and `rfe`.
 - No VFP state is saved: the kernel is built soft-float and never enables VFP. M5 must add lazy VFP switching if it uses it.
-- Single address space for now: no TTBR/ASID switch on context switch. Per-process address spaces arrive with the ELF loader (M6).
+- Single address space for now: no TTBR/ASID switch on context switch. M6 added the ELF loader without per-process address spaces (see docs/shell.md): apps are protected from the kernel, not from each other.
 
 ## User mode and faults
-Syscalls: `svc #0`, number in r7, arguments r0-r3, result r0 (`kernel/usys.h`): exit, yield, sleep(ms), ticks, putc, getid. Only scalar arguments exist, so there is no user-pointer validation yet (needed before any pointer syscall).
+Syscalls: `svc #0`, number in r7, arguments r0-r3, result r0 (`kernel/usys.h`): exit, yield, sleep(ms), ticks, putc, getid. M6 adds `SYS_WRITE` (pointer + length, validated by `vm_user_ok`) and `SYS_KEYS`.
 A data/prefetch/undefined exception from user mode kills that thread only (recorded: kind, address, status, pc; joiner gets exit code `0xFFFFFFF0|kind`) and scheduling continues. The same exception in kernel mode panics with a red screen (message, thread, pc, address, FSR) and sets the PXI sync byte to `0xEF`.
 `PXI` calls are serialised by a mutex and yield while waiting (`kernel/pxi_hooks.c`), so threads can use the ARM9 services concurrently.
 

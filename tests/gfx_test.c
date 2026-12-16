@@ -185,6 +185,19 @@ static void check_double(void)
     assert(!g.hwflip);
 }
 
+
+/* a launcher view with 8 entries for the Apps page */
+static home_apps_t fake_av; static home_app_row_t fake_rows[8]; static uint16_t fake_icon[24 * 24]; static char fake_names[8][64];
+static void fake_apps_init(void)
+{
+    for (int i = 0; i < 576; i++) fake_icon[i] = (uint16_t)(i * 37);
+    for (int i = 0; i < 8; i++) {
+        snprintf(fake_names[i], sizeof fake_names[i], "App %d with a long name needing fit", i);
+        fake_rows[i] = (home_app_row_t){ fake_names[i], "Tessera app  3 KB", "Tessera app", "/tessera/apps/x.elf", "3 KB", i & 1 ? fake_icon : 0, (uint8_t)(1 + i % 3), 1 };
+    }
+    fake_av = (home_apps_t){ 1, APPS_SCAN_DONE, APPS_RUN_RUNNING, 8, 3, 3, 2, fake_rows, "8 entries", "Running hello  (B = stop)", "loaded at 0x21000000, 12 KB", { "Hello from a Tessera app!", "42 = 42 ok", "3... 2... " }, 3 };
+}
+
 /* Damage-tracked drawing must give exactly the same picture as redrawing everything, in both present modes. */
 static void state_at(home_t *h, int f)
 {
@@ -215,6 +228,9 @@ static void check_damage(int hw, int tri)
         if (fr_i == 30) h.page = HOME_PAGE_GFX;
         if (fr_i == 50) h.page = HOME_PAGE_ABOUT;
         if (fr_i == 70) { h.page = HOME_PAGE_MENU; ui_theme = &ui_theme_light; full_n = 2; }
+        if (fr_i == 85) { fake_apps_init(); h.page = HOME_PAGE_APPS; h.apps = &fake_av; }
+        if (fr_i >= 85 && fr_i < 110) { h.asel = (fr_i - 85) % 8; h.sd_busy = (fr_i >> 2) & 1; if (fr_i % 7 == 0) { fake_av.gen++; fake_av.nout = (fake_av.nout + 1) % 4; } h.apps_gen = fake_av.gen; }
+        if (fr_i == 110) { h.page = HOME_PAGE_MENU; strcpy(h.notice, "Game launching is not available yet"); h.notice_gen++; }
         gfx_begin(&g);
         int n = home_dirty_top(&shown, &h, full_n > 0, cur);
         int m = gfx_dmg_collect(&dmg, g.di, cur, n, todo);
@@ -252,7 +268,8 @@ static void render_all(const char *dir)
     h.ms = 83000; h.frame = 5000; h.fps = 52; h.frame_ms = 19; h.present_ms = 1; h.mode_top = "HW FLIP"; h.mode_bot = "HW FLIP";
     h.pool_total = 4096; h.pool_free = 3880; h.switches = 123456; h.sel = 2;
     char p[256];
-    for (int pg = 0; pg < 3; pg++) {
+    fake_apps_init(); h.apps = &fake_av; h.asel = 3; h.atop = 0; h.sd_busy = 1; h.touch_on = 1;
+    for (int pg = 0; pg < 4; pg++) {
         h.page = pg;
         for (int th = 0; th < 2; th++) {
             ui_theme = th ? &ui_theme_light : &ui_theme_dark;
@@ -341,7 +358,10 @@ static void check_damage_bottom(void)
         if (fi % 17 == 3) h.sel = h.sel ? h.sel - 1 : HOME_ITEM_COUNT - 1;
         if (fi == 60) { h.page = HOME_PAGE_GFX; }
         if (fi == 80) { h.page = HOME_PAGE_MENU; }
-        if (fi == 100) { ui_theme = &ui_theme_light; full_n = 1; }
+        if (fi == 90) { fake_apps_init(); h.apps = &fake_av; h.page = HOME_PAGE_APPS; h.asel = 0; }
+        if (fi > 90 && fi < 100) { h.asel = (h.asel + 1 + (fi & 1)) % 8; h.apps_gen = fake_av.gen; if (fi == 95) { fake_av.gen++; h.apps_gen = fake_av.gen; } }
+        if (fi == 100) { ui_theme = &ui_theme_light; full_n = 1; h.touch_on = 1; }
+        if (fi == 120) { h.page = HOME_PAGE_MENU; }
         home_scroll(&h);
         gfx_begin(&g);
         int n = home_dirty_bottom(&shown, &h, full_n > 0, cur);

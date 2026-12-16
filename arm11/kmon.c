@@ -42,15 +42,20 @@ void kmon_run(const fb_t *top, const fb_t *bot)
             t[0] = 0; cat(t, sizeof t, PLAT_NAME); cat(t, sizeof t, "  DCACHE "); cat(t, sizeof t, vm_dcache_on() ? "ON" : "OFF (SAFE MODE)");
             cat(t, sizeof t, "  PXI "); cat(t, sizeof t, pxi_stats.irqs ? "IRQ OK" : "NO IRQ");
             tl(top, BG, 20, 1, 0xC0C0FF, t);
-            uint32_t np = 0, nf = 0, ns = 0, n = ktest_count;
+            uint32_t np = 0, nf = 0, ns = 0, n = ktest_count, np_all = 0, seen_pass = 0, shown = 0;
+            for (uint32_t i = 0; i < n && i < KT_MAX; i++) if (ktest_res[i].st == KT_PASS) np_all++;
+            /* 20 rows fit: failures, skips and running tests always show, passes fill the rest, newest first (the oldest passes scroll off) */
+            uint32_t budget = 20u > n - np_all ? 20u - (n - np_all) : 0u, hide_pass = np_all > budget ? np_all - budget : 0u;
             for (uint32_t i = 0; i < n && i < KT_MAX; i++) {
                 const ktest_res_t *r = &ktest_res[i];
                 uint32_t col = r->st == KT_PASS ? 0x40FF40 : r->st == KT_FAIL ? 0xFF4040 : r->st == KT_SKIP ? 0x909090 : 0xFFFF40;
                 const char *tag = r->st == KT_PASS ? "PASS " : r->st == KT_FAIL ? "FAIL " : r->st == KT_SKIP ? "SKIP " : "RUN  ";
                 if (r->st == KT_PASS) np++; else if (r->st == KT_FAIL) nf++; else if (r->st == KT_SKIP) ns++;
-                if (i >= 20) continue;
+                if (r->st == KT_PASS && seen_pass++ < hide_pass) continue;
+                if (shown >= 20) continue;
                 t[0] = 0; cat(t, sizeof t, tag); cat(t, sizeof t, r->name); cat(t, sizeof t, " "); cat(t, sizeof t, r->info);
-                tl(top, BG, 32 + 10 * i, 1, col, t);
+                tl(top, BG, 32 + 10 * shown, 1, col, t);
+                shown++;
             }
             t[0] = 0;
             if (!ktest_done) { cat(t, sizeof t, "SELF-TEST RUNNING  PASS "); catu(t, sizeof t, np); cat(t, sizeof t, " FAIL "); catu(t, sizeof t, nf); }
@@ -84,7 +89,7 @@ void kmon_run(const fb_t *top, const fb_t *bot)
                 tl(bot, BOT_BG, 74 + 10 * row, 1, ti.state == T_RUN ? 0xFFFFFF : 0xA0A0A0, t);
                 row++;
             }
-            tl(bot, BOT_BG, 228, 1, 0xA0A0FF, "PRESS START: HOME SCREEN (M5)");
+            tl(bot, BOT_BG, 228, 1, 0xA0A0FF, "PRESS START: HOME SCREEN");
         }
         thread_sleep(8);                 /* block instead of spinning in wfi, so lower-priority threads get the CPU */
     }

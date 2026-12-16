@@ -3,8 +3,24 @@
 /* Home / launcher demo screen (M5). Pure drawing: no hardware access, so it is also exercised by the host test. */
 #include "ui.h"
 
-enum { HOME_PAGE_MENU = 0, HOME_PAGE_GFX = 1, HOME_PAGE_ABOUT = 2 };
-enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_FASTTEXT, HOME_ITEM_SETTLE2, HOME_ITEM_RESET, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
+enum { HOME_PAGE_MENU = 0, HOME_PAGE_GFX = 1, HOME_PAGE_ABOUT = 2, HOME_PAGE_APPS = 3 };
+enum { HOME_ITEM_APPS = 0, HOME_ITEM_SD, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_FASTTEXT, HOME_ITEM_SETTLE2, HOME_ITEM_TOUCH, HOME_ITEM_RESET, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
+
+/* Launcher view model (M6): what the Apps page shows. Filled by arm11/launcher.c, only read here. Strings live in launcher memory. */
+#define HOME_OUT_LINES 5
+#define HOME_OUT_W 48
+typedef struct { const char *name, *sub, *kind, *path, *extra; const uint16_t *icon565; uint8_t kind_id, launchable; } home_app_row_t;   /* icon: 24x24 RGB565 or 0 */
+enum { APPS_SCAN_NONE = 0, APPS_SCAN_RUNNING, APPS_SCAN_DONE, APPS_SCAN_FAILED };
+enum { APPS_RUN_IDLE = 0, APPS_RUN_LOADING, APPS_RUN_RUNNING, APPS_RUN_OK, APPS_RUN_FAILED };
+typedef struct {
+    uint32_t gen;                          /* changes whenever anything below changes: the page repaints */
+    int scan, run;
+    uint32_t n, n_tessera, n_3dsx, n_title;
+    const home_app_row_t *rows;            /* n rows */
+    char scan_msg[56], run_msg[56], run_msg2[56];
+    char out[HOME_OUT_LINES][HOME_OUT_W];  /* newest app output lines, oldest first */
+    uint32_t nout;
+} home_apps_t;
 
 #define HOME_BENCH_N 7
 #define HOME_PF_N (GFX_PROF_N + 3)
@@ -33,6 +49,12 @@ typedef struct {
     uint32_t bench[HOME_BENCH_N];          /* ms: fills, alpha fills, text, blits, gradients, raw VRAM write, raw VRAM read */
     int bench_valid;
     uint32_t fb_addr[4];                   /* diagnostics: front top, front bottom, spare top, spare bottom */
+    const home_apps_t *apps;               /* launcher view, 0 in tests that do not need it */
+    uint32_t apps_gen;                     /* apps->gen as last seen */
+    int asel; int32_t atop;                /* Apps page: selected row, first visible row */
+    int sd_busy;                           /* SD indicator in the Apps title bar */
+    int touch_on;                          /* menu toggle */
+    char notice[64]; uint32_t notice_gen;  /* one line on the home screen, e.g. "game launching is not available yet" */
 } home_t;
 
 void home_draw_top(gfx_t *g, const home_t *h);

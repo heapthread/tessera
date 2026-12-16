@@ -1,6 +1,6 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: on", "Reset counters", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "Apps & games", "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: on", "Touch: off", "Reset counters", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
@@ -34,14 +34,116 @@ static void logo(gfx_t *g, int32_t x, int32_t y, uint32_t ms)
 
 static void card_title(gfx_t *g, int32_t x, int32_t y, const char *s) { gfx_text_bg(g, ui_theme->panel); gfx_text(g, SM, x, y, ui_theme->accent, s); gfx_text_bg_off(g); }
 
+
+/* ---- Apps page (M6) ---- */
+static uint32_t icon_argb[48 * 48];
+
+static uint32_t rgb565_to_argb(uint32_t v)
+{
+    uint32_t r = (v >> 11) & 31u, g = (v >> 5) & 63u, b = v & 31u;
+    return 0xFF000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+/* the app's icon at 1x or 2x, or a coloured tile with a letter when it has none */
+static void draw_icon(gfx_t *g, int32_t x, int32_t y, uint32_t scale, const home_app_row_t *r)
+{
+    const ui_theme_t *t = ui_theme;
+    int32_t s = 24 * (int32_t)scale;
+    if (r->icon565) {
+        for (uint32_t j = 0; j < 24; j++)
+            for (uint32_t i = 0; i < 24; i++) {
+                uint32_t c = rgb565_to_argb(r->icon565[j * 24 + i]);
+                if (scale == 1) icon_argb[j * 24 + i] = c;
+                else { uint32_t o = (j * 2) * 48 + i * 2; icon_argb[o] = icon_argb[o + 1] = icon_argb[o + 48] = icon_argb[o + 49] = c; }
+            }
+        gfx_blit_argb(g, x, y, icon_argb, s, s);
+        return;
+    }
+    uint32_t col = r->kind_id == 1 ? t->accent : r->kind_id == 2 ? 0xB05CF0 : 0x34D9B0;
+    char l[2] = { r->kind_id == 1 ? 'T' : r->kind_id == 2 ? 'H' : 'G', 0 };
+    gfx_round_fill(g, x, y, s, s, 5, col);
+    gfx_text_bg(g, col);
+    gfx_text_center(g, scale == 1 ? &gfx_font_normal : &gfx_font_title, x, y + (s - (scale == 1 ? gfx_font_normal.height : gfx_font_title.height)) / 2, s, 0xFFFFFF, l);
+    gfx_text_bg_off(g);
+}
+
+static void draw_apps_top(gfx_t *g, const home_t *h)
+{
+    const ui_theme_t *t = ui_theme;
+    const home_apps_t *a = h->apps;
+    char b[64];
+    ui_panel(g, 12, 38, 376, 84, 0);
+    if (!a || !a->n) {
+        gfx_text_bg(g, t->panel);
+        gfx_text(g, NM, 28, 56, t->text, !a || a->scan == APPS_SCAN_NONE ? "Opening the app list..." : a->scan == APPS_SCAN_RUNNING ? "Scanning the SD card..." : a->scan == APPS_SCAN_FAILED ? "No SD card list" : "Nothing found");
+        gfx_text(g, SM, 28, 80, t->dim, "Tessera apps: /tessera/apps/NAME.elf   Homebrew: /3ds");
+        gfx_text(g, SM, 28, 94, t->dim, "Games: /Nintendo 3DS/.../title/00040000");
+        gfx_text_bg_off(g);
+    } else {
+        const home_app_row_t *r = &a->rows[h->asel < (int)a->n ? h->asel : 0];
+        draw_icon(g, 24, 54, 2, r);
+        gfx_text_bg(g, t->panel);
+        gfx_text_fit(g, TT, 84, 44, 290, t->text, r->name);
+        gfx_text(g, SM, 84, 72, t->accent, r->kind);
+        gfx_text_fit(g, SM, 84, 86, 296, t->dim, r->path[0] ? r->path : "(path is inside the encrypted title)");
+        gfx_text_fit(g, SM, 84, 100, 296, t->dim, r->extra);
+        gfx_text_bg_off(g);
+    }
+    ui_panel(g, 12, 128, 376, 102, 0);
+    gfx_text_bg(g, t->panel);
+    uint32_t col = a && a->run == APPS_RUN_FAILED ? t->bad : a && a->run == APPS_RUN_OK ? t->good : t->text;
+    if (a && a->run != APPS_RUN_IDLE) {
+        gfx_text_fit(g, NM, 24, 134, 352, col, a->run_msg);
+        gfx_text_fit(g, SM, 24, 152, 352, t->dim, a->run_msg2);
+        for (uint32_t i = 0; i < a->nout && i < HOME_OUT_LINES; i++) gfx_text_fit(g, SM, 24, 168 + (int32_t)i * 12, 352, t->text, a->out[i]);
+    } else {
+        gfx_text_fit(g, NM, 24, 134, 352, a && a->scan == APPS_SCAN_FAILED ? t->bad : t->text, a && a->scan_msg[0] ? a->scan_msg : "Select an entry on the bottom screen");
+        b[0] = 0;
+        if (a && a->scan == APPS_SCAN_DONE) {
+            ui_catu(b, sizeof b, a->n_tessera); ui_cat(b, sizeof b, " Tessera  ");
+            ui_catu(b, sizeof b, a->n_3dsx); ui_cat(b, sizeof b, " homebrew  "); ui_catu(b, sizeof b, a->n_title); ui_cat(b, sizeof b, " titles");
+            gfx_text(g, SM, 24, 154, t->dim, b);
+        }
+        gfx_text(g, SM, 24, 176, t->dim, "A launch   Y rescan   B back");
+        gfx_text(g, SM, 24, 190, t->dim, "Tessera apps run in user mode. Games and homebrew:");
+        gfx_text(g, SM, 24, 204, t->dim, "launching is not available yet; you return to home.");
+    }
+    gfx_text_bg_off(g);
+}
+
+static void draw_apps_bottom(gfx_t *g, const home_t *h)
+{
+    const ui_theme_t *t = ui_theme;
+    const home_apps_t *a = h->apps;
+    ui_titlebar(g, "Apps", h->touch_on ? "tap: select / open   title: back" : "A open   Y rescan   B back");
+    if (!a || !a->n) {
+        gfx_text_center(g, NM, 0, 100, 320, t->dim, !a || a->scan == APPS_SCAN_NONE ? "..." : a->scan == APPS_SCAN_RUNNING ? "Scanning..." : "No apps found");
+        return;
+    }
+    const int rows = 5, rowh = 34, x = 10, w = 300;
+    for (int i = 0; i < rows && h->atop + i < (int)a->n; i++) {
+        int idx = h->atop + i; int32_t yy = 38 + i * rowh; int f = idx == h->asel;
+        const home_app_row_t *r = &a->rows[idx];
+        gfx_round_fill(g, x, yy, w - 8, rowh - 3, 5, f ? t->accent : t->panel);
+        if (f) gfx_round_frame(g, x, yy, w - 8, rowh - 3, 5, gfx_mix(t->accent, 0xFFFFFF, 90));
+        draw_icon(g, x + 6, yy + 3, 1, r);
+        gfx_text_bg(g, f ? t->accent : t->panel);
+        gfx_text_fit(g, NM, x + 38, yy + 1, w - 62, f ? 0xFFFFFF : t->text, r->name);
+        gfx_text_fit(g, SM, x + 38, yy + 17, w - 62, f ? 0xE8EEFF : t->dim, r->sub);
+        gfx_text_bg_off(g);
+    }
+    ui_scrollbar(g, x + w - 5, 38, rows * rowh - 3, rows, (int32_t)a->n, h->atop);
+}
+
 void home_draw_top(gfx_t *g, const home_t *h)
 {
     const ui_theme_t *t = ui_theme;
     char b[48], u[16];
     ui_background(g);
     fmt_uptime(u, sizeof u, h->sec);
-    b[0] = 0; ui_cat(b, sizeof b, h->build ? "M5 " : "M5 GRAPHICS  UP "); if (h->build) { ui_cat(b, sizeof b, h->build); ui_cat(b, sizeof b, "  UP "); } ui_cat(b, sizeof b, u);
-    ui_titlebar(g, h->page == HOME_PAGE_GFX ? "Graphics test" : h->page == HOME_PAGE_ABOUT ? "About" : "Tessera", b);
+    b[0] = 0; ui_cat(b, sizeof b, h->build ? "M6 " : "M6 GRAPHICS  UP "); if (h->build) { ui_cat(b, sizeof b, h->build); ui_cat(b, sizeof b, "  UP "); } ui_cat(b, sizeof b, u);
+    ui_titlebar(g, h->page == HOME_PAGE_GFX ? "Graphics test" : h->page == HOME_PAGE_ABOUT ? "About" : h->page == HOME_PAGE_APPS ? "Apps & games" : "Tessera", b);
+    if (h->page == HOME_PAGE_APPS && h->sd_busy) ui_badge(g, 178, 6, "SD READ", t->bad);
 
     if (h->page == HOME_PAGE_GFX) {
         /* colour ramps */
@@ -71,6 +173,10 @@ void home_draw_top(gfx_t *g, const home_t *h)
         ui_badge(g, 220, 206, "OK", t->good); ui_badge(g, 252, 206, "WARN", t->warn); ui_badge(g, 300, 206, "ERROR", t->bad);
         return;
     }
+    if (h->page == HOME_PAGE_APPS) {
+        draw_apps_top(g, h);
+        return;
+    }
     if (h->page == HOME_PAGE_ABOUT) {
         logo(g, 20, 48, 0);
         gfx_text(g, TT, 132, 44, t->text, "Tessera");
@@ -79,7 +185,7 @@ void home_draw_top(gfx_t *g, const home_t *h)
         gfx_text(g, SM, 132, 116, t->text, "Never writes to NAND.");
         gfx_text(g, SM, 132, 132, t->text, "Preemptive kernel, SD + FAT/exFAT, gfx.");
         gfx_text(g, SM, 20, 160, t->dim, "Font: DejaVu Sans (Bitstream Vera licence).");
-        gfx_text(g, SM, 20, 176, t->dim, "Next: M6 launcher shell and ELF loader.");
+        gfx_text(g, SM, 20, 176, t->dim, "M6: app launcher and ELF app loader (PIE, user mode).");
         return;
     }
     logo(g, 18, 44, 0);   /* static: an animated logo kept the top screen redrawing every frame */
@@ -89,7 +195,8 @@ void home_draw_top(gfx_t *g, const home_t *h)
     b[0] = 0; ui_cat(b, sizeof b, "D-CACHE "); ui_cat(b, sizeof b, h->dcache ? "ON" : "OFF");
     ui_badge(g, bx, 96, b, h->dcache ? t->good : t->warn); bx += gfx_text_width(SM, b) + 18;
     ui_badge(g, bx, 96, h->mode_top, t->accent);
-    gfx_text(g, SM, 130, 120, t->dim, "UP/DOWN + A on the bottom screen");
+    if (h->notice[0]) gfx_text_fit(g, SM, 130, 120, 262, t->warn, h->notice);
+    else gfx_text(g, SM, 130, 120, t->dim, "UP/DOWN + A on the bottom screen");
 
     /* three info cards */
     ui_panel(g, 12, 150, 122, 80, 0);
@@ -190,14 +297,16 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         gfx_text(g, SM, 12, 222, t->dim, b);
         return;
     }
-    ui_titlebar(g, "Home", "A: open");
-    char items[HOME_ITEM_COUNT][20];
+    if (h->page == HOME_PAGE_APPS) { draw_apps_bottom(g, h); return; }
+    ui_titlebar(g, "Home", h->touch_on ? "tap or A" : "A: open");
+    char items[HOME_ITEM_COUNT][24];
     const char *ptr[HOME_ITEM_COUNT];
     for (int i = 0; i < HOME_ITEM_COUNT; i++) {
         items[i][0] = 0;
         ui_cat(items[i], sizeof items[i], i == HOME_ITEM_THEME ? (ui_theme == &ui_theme_dark ? "Theme: dark" : "Theme: light")
                                          : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy")
                                          : i == HOME_ITEM_FASTMEM ? (h->fastmem ? "Fast VRAM: on" : "Fast VRAM: off")
+                                         : i == HOME_ITEM_TOUCH ? (h->touch_on ? "Touch: on" : "Touch: off")
                                          : i == HOME_ITEM_FASTTEXT ? (gfx_opt_fasttext ? "Fast text: on" : "Fast text: off")
                                          : i == HOME_ITEM_SETTLE2 ? (gfx_opt_settle2 ? "New settle: on" : "New settle: on")
                                          : i == HOME_ITEM_VSYNC ? (h->vsync == 1 ? "VSync: bit4" : h->vsync == 3 ? "VSync: vcount" : "VSync: timed") : home_items[i]);
@@ -257,6 +366,12 @@ int home_dirty_top(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
         return 1;
     }
     if (p->sec != c->sec) n = add(o, n, 200, 0, 200, 28);                       /* title bar clock */
+    if (c->page == HOME_PAGE_APPS) {
+        if (p->sd_busy != c->sd_busy) n = add(o, n, 170, 0, 70, 28);
+        if (p->asel != c->asel || p->apps_gen != c->apps_gen) n = add(o, n, 0, 29, 400, 211);
+        return n;
+    }
+    if (p->notice_gen != c->notice_gen) n = add(o, n, 126, 114, 270, 26);
     if (c->page == HOME_PAGE_GFX) {
         n = add(o, n, 218, 36, 170, 52);                                        /* animated discs */
         n = add(o, n, 12, 208, 190, 10);                                        /* progress bar */
@@ -274,6 +389,14 @@ int home_dirty_top(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
 void home_scroll(home_t *h)
 {
     const int rows = 5;
+    if (h->page == HOME_PAGE_APPS) {
+        int n = h->apps ? (int)h->apps->n : 0;
+        if (h->asel >= n) h->asel = n ? n - 1 : 0;
+        if (h->asel < h->atop) h->atop = h->asel;
+        if (h->asel >= h->atop + rows) h->atop = h->asel - rows + 1;
+        if (h->atop < 0) h->atop = 0;
+        return;
+    }
     if (h->sel < h->top) h->top = h->sel;
     if (h->sel >= h->top + rows) h->top = h->sel - rows + 1;
     if (h->top < 0) h->top = 0;
@@ -300,6 +423,15 @@ int home_dirty_bottom(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
         for (int i = 0; i < HOME_PF_N; i++) if (p->pf_b[i] != c->pf_b[i] || p->pf_t[i] != c->pf_t[i]) { o[0] = (gfx_rect_t){ 0, 164, 320, 54 }; return 1; }
         return 0;
     }
+    if (c->page == HOME_PAGE_APPS) {
+        if (p->apps_gen != c->apps_gen || p->atop != c->atop || p->touch_on != c->touch_on) { o[0] = (gfx_rect_t){ 0, 0, 320, 240 }; return 1; }
+        if (p->asel != c->asel) {
+            n = add(o, n, 8, 36 + (p->asel - p->atop) * 34, 304, 34);
+            n = add(o, n, 8, 36 + (c->asel - c->atop) * 34, 304, 34);
+        }
+        return n;
+    }
+    if (p->touch_on != c->touch_on) { o[0] = (gfx_rect_t){ 0, 0, 320, 240 }; return 1; }
     if (p->top != c->top) { o[0] = (gfx_rect_t){ 8, 36, 304, 176 }; return 1; }      /* list scrolled: repaint the list area */
     if (p->sel != c->sel) {
         n = add(o, n, 8, 36 + (p->sel - p->top) * 34, 304, 34);

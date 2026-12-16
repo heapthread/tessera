@@ -250,6 +250,23 @@ static int codec_poll(uint32_t *st, uint32_t *r26, uint32_t *tx, uint32_t *ty, u
     return PXI_OK;
 }
 
+/* M6 home screen touch (opt-in from the menu): the codec path is chosen the first time; after that one read per frame */
+int home_touch_start(void)
+{
+    if (cdc_cpu == CPU_NONE) codec_select();
+    return cdc_cpu != CPU_NONE;
+}
+int home_touch_read(uint32_t *x, uint32_t *y)
+{
+    uint32_t st = 99, r26 = 0, tx = 0, ty = 0, cx = 0, cy = 0;
+    touch_t t;
+    if (cdc_cpu == CPU_NONE || codec_poll(&st, &r26, &tx, &ty, &cx, &cy) != PXI_OK || st != 0) return 0;
+    touch_from_raw((uint16_t)tx, (uint16_t)ty, &t);
+    *x = t.x; *y = t.y;
+    return t.down;
+}
+uint32_t plat_keys(void) { return hid_pressed(HID_PAD); }
+
 static void dline(uint32_t y, const char *s, uint32_t color)
 {
     fb_rect(&bot, 8, y, 304, 10, BOT_BG);

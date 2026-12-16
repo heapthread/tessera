@@ -6,6 +6,7 @@
 #include "../kernel/sched.h"
 #include "../kernel/ktest.h"
 #include "hw/mpcore.h"
+#include "launcher.h"
 
 void gic_init(void);
 uint32_t gfx_selftest_hash(uint8_t *scratch);
@@ -25,6 +26,30 @@ void kpanic(const char *why, uint32_t a, uint32_t b, uint32_t c, const char *thr
     klog("\nPANIC: "); klog(why); klog(" thread="); klog(thread);
     klog(" pc="); hex(a); klog(" addr="); hex(b); klog(" status="); hex(c); klog("\n");
     for (;;) __asm__ volatile("wfi");
+}
+
+/* launcher back end without an SD card: scan reports the missing card, the built-in app is listed, launches and runs through app_run */
+static volatile int lt_done, lt_ok;
+static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static void lt_thread(void *arg)
+{
+    (void)arg;
+    const home_apps_t *v = launcher_view();
+    int ok = 1;
+    launcher_scan();
+    for (int i = 0; i < 400 && (v->scan == APPS_SCAN_NONE || v->scan == APPS_SCAN_RUNNING); i++) thread_sleep(5);
+    ok &= v->scan == APPS_SCAN_FAILED && v->n == 1 && streq(v->rows[0].name, "Hello (built-in)") && v->rows[0].launchable && streq(v->scan_msg, "No SD card in QEMU");
+    ok &= launcher_launch(7) == -2;
+    ok &= launcher_launch(0) == 0;
+    ok &= launcher_launch(0) == -1;                          /* busy */
+    for (int i = 0; i < 1000 && (v->run == APPS_RUN_IDLE || v->run == APPS_RUN_LOADING || v->run == APPS_RUN_RUNNING); i++) thread_sleep(5);
+    launcher_poll();
+    int found = 0;
+    for (uint32_t i = 0; i < v->nout; i++) if (streq(v->out[i], "42 = 42 ok")) found = 1;
+    ok &= v->run == APPS_RUN_OK && found && v->nout >= 3 && streq(v->run_msg, "Hello (built-in) finished");
+    if (!ok) { klog("scan="); plat_putc((char)('0' + v->scan)); klog(" n="); plat_putc((char)('0' + v->n)); klog(" run="); plat_putc((char)('0' + v->run)); klog(" nout="); plat_putc((char)('0' + v->nout)); klog(" msg="); klog(v->run_msg); klog(" / "); klog(v->run_msg2); klog(" scanmsg="); klog(v->scan_msg); klog("\n"); }
+    klog(ok ? "PASS LAUNCHER (NO SD): LIST, RUN, OUTPUT\n" : "FAIL LAUNCHER (NO SD)\n");
+    lt_ok = ok; lt_done = 1;
 }
 
 static void qemu_exit(void)
@@ -52,8 +77,10 @@ void arm11_main(void)
     __asm__ volatile("cpsie i");
     thread_yield();
     while (!ktest_done) __asm__ volatile("wfi");
+    kthread_create("lt", lt_thread, 0, 5, 4, 0);
+    while (!lt_done) __asm__ volatile("wfi");
     klog("GFXHASH "); hex(gfx_selftest_hash((uint8_t *)(PLAT_POOL_BASE + 0xC00000u))); klog("\n");
-    klog(ktest_done == 1 ? "RESULT: PASS\n" : "RESULT: FAIL\n");
+    klog(ktest_done == 1 && lt_ok ? "RESULT: PASS\n" : "RESULT: FAIL\n");
     qemu_exit();
     for (;;) __asm__ volatile("wfi");
 }

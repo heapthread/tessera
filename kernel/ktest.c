@@ -305,7 +305,6 @@ static int run_mem(const uint8_t *a, const uint8_t *b, uint32_t arg)
     return app_run("kt_app", &src, arg, &ares, 0);
 }
 static void stopper(void *arg) { (void)arg; thread_sleep(60); app_stop(); }
-static uint8_t elfcopy[16384] __attribute__((aligned(4)));
 
 static void t_apps(void)
 {
@@ -352,7 +351,9 @@ static void t_apps(void)
     begin("APP REJECTS BAD ELF FILES");
     {
         uint32_t n = (uint32_t)(tb - ta); int ok = 1, k = 0;
-        if (n > sizeof elfcopy) { finish(0); }
+        uint32_t cpages = (n + PAGE_SIZE - 1u) / PAGE_SIZE, cpa = pa_alloc(cpages);      /* scratch copy of the ELF from the pool, not from .bss */
+        uint8_t *elfcopy = (uint8_t *)(uintptr_t)cpa;
+        if (!cpa) { finish(0); }
         else {
             static const struct { uint32_t off, val; uint32_t sz; int err; } mut[] = {
                 { 0, 0, 1, ELF_E_MAGIC }, { 16, 2, 2, ELF_E_TYPE }, { 18, 3, 2, ELF_E_MACHINE }, { 36, 0x05000400u, 4, ELF_E_MACHINE },
@@ -368,6 +369,7 @@ static void t_apps(void)
             app_src_t trunc = { mem_read, elfcopy, 40 };                      /* too short to be an ELF */
             if (app_run("bad", &trunc, 0, &ares, 0) == 0 || ares.result != APP_R_LOADERR) ok = 0; else k++;
             scatu(cur_t->info, sizeof cur_t->info, (uint32_t)k); scat(cur_t->info, sizeof cur_t->info, " BAD FILES REFUSED");
+            pa_free(cpa, cpages);
             finish(ok);
         }
     }

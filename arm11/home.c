@@ -13,11 +13,16 @@
 #include "../kernel/vm.h"
 #include "../kernel/palloc.h"
 #include "../kernel/sched.h"
+#include "launcher.h"
+#include "sdfs.h"
 
 extern volatile uint32_t arm11_ms;
 extern gfx_t *kgfx_top, *kgfx_bot;
 extern volatile int gfx_home_active;
 void screens_set_front(const fb_t *t, const fb_t *b);
+/* touch (arm11/main.c owns the codec): start = find the codec path, read = 1 while the screen is touched */
+int home_touch_start(void);
+int home_touch_read(uint32_t *x, uint32_t *y);
 
 uint32_t gfx_ms(void) { return arm11_ms; }
 /* microseconds: millisecond count plus the private timer's position inside the current millisecond (it counts down from LOAD) */
@@ -109,6 +114,8 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     extern volatile uint32_t arm11_sec;
     uint32_t ct_prev = 0, sw_prev = 0, hl[6] = { 0 }, lmiss[7] = { 0 }, lpre = 0, llc[5] = { 0 };
     int last_page = h.page;
+    int touch_prev = 0;
+    uint32_t notice_t0 = 0;
     uint32_t pt[GFX_PROF_N + 3], pb[GFX_PROF_N + 3], wt[GFX_PROF_N + 3] = { 0 }, wb[GFX_PROF_N + 3] = { 0 };
 
     while (!quit) {
@@ -201,11 +208,43 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
 
         uint32_t k = keys(), e = k & ~prev;
         prev = k;
+        launcher_poll();
+        h.apps = launcher_view(); h.apps_gen = h.apps->gen;
+        h.sd_busy = h.page == HOME_PAGE_APPS && sdfs_busy();
+        if (h.notice[0] && (uint32_t)(arm11_ms - notice_t0) > 5000u) { h.notice[0] = 0; h.notice_gen++; }
+        if (h.touch_on) {                                              /* a tap = a touch that starts now; rows are 34 px, the list starts at y 38 */
+            uint32_t tx, ty;
+            int down = home_touch_read(&tx, &ty);
+            if (down && !touch_prev && (h.page == HOME_PAGE_MENU || h.page == HOME_PAGE_APPS)) {
+                if (ty < 28) e |= KEY_B;
+                else if (ty >= 38 && tx >= 8 && tx < 312) {
+                    int row = 0;
+                    while (row < 4 && ty >= 38u + 34u * (uint32_t)(row + 1)) row++;
+                    if (ty < 38u + 34u * 5u) {
+                        int idx = (h.page == HOME_PAGE_MENU ? h.top : h.atop) + row, n = h.page == HOME_PAGE_MENU ? HOME_ITEM_COUNT : (int)h.apps->n;
+                        int *sel = h.page == HOME_PAGE_MENU ? &h.sel : &h.asel;
+                        if (idx < n) { if (*sel == idx) e |= KEY_A; else *sel = idx; }
+                    }
+                }
+            }
+            touch_prev = down;
+        }
         if (h.page == HOME_PAGE_MENU) {
             if (e & KEY_DOWN) h.sel = h.sel + 1 == HOME_ITEM_COUNT ? 0 : h.sel + 1;
             if (e & KEY_UP)   h.sel = h.sel == 0 ? HOME_ITEM_COUNT - 1 : h.sel - 1;
             if (e & KEY_A) {
                 switch (h.sel) {
+                case HOME_ITEM_APPS:
+                    h.page = HOME_PAGE_APPS;
+                    if (h.apps->scan == APPS_SCAN_NONE) launcher_scan();
+                    break;
+                case HOME_ITEM_TOUCH:
+                    if (!h.touch_on) {
+                        if (home_touch_start()) { h.touch_on = 1; touch_prev = 1; }
+                        else { ui_cat(h.notice, sizeof h.notice, "Touch: no touch controller found"); h.notice_gen++; notice_t0 = arm11_ms; }
+                    } else h.touch_on = 0;
+                    full_b = 1;
+                    break;
                 case HOME_ITEM_SD: quit = 1; break;
                 case HOME_ITEM_MONITOR: {
                     gfx_sync(&gt); gfx_sync(&gb);                   /* let pending flips finish, then hand over the visible buffers */
@@ -244,6 +283,22 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                     h.late = 0; h.late_heavy = 0; full_b = 1; full_n = 1;
                     break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
+                }
+            }
+        } else if (h.page == HOME_PAGE_APPS) {
+            int n = (int)h.apps->n;
+            if (n && (e & KEY_DOWN)) h.asel = h.asel + 1 >= n ? 0 : h.asel + 1;
+            if (n && (e & KEY_UP))   h.asel = h.asel == 0 ? n - 1 : h.asel - 1;
+            if (n && (e & KEY_R))    h.asel = h.asel + 5 >= n ? n - 1 : h.asel + 5;
+            if (n && (e & KEY_L))    h.asel = h.asel < 5 ? 0 : h.asel - 5;
+            if (e & KEY_Y) launcher_scan();
+            if (e & KEY_B) { if (h.apps->run == APPS_RUN_LOADING || h.apps->run == APPS_RUN_RUNNING) launcher_stop(); else h.page = HOME_PAGE_MENU; }
+            if ((e & KEY_A) && n) {
+                int r = launcher_launch((uint32_t)h.asel);
+                if (r == 1) {                                          /* games and homebrew cannot be started yet: back to the home screen */
+                    h.notice[0] = 0; ui_cat(h.notice, sizeof h.notice, launcher_entry_name((uint32_t)h.asel)); ui_cat(h.notice, sizeof h.notice, ": launching is not available yet");
+                    h.notice_gen++; notice_t0 = arm11_ms;
+                    h.page = HOME_PAGE_MENU;
                 }
             }
         } else {

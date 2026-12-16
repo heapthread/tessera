@@ -11,6 +11,7 @@ void gic_init(void);
 uint32_t gfx_selftest_hash(uint8_t *scratch);
 uint32_t gfx_ms(void) { return 0; }
 void gfx_sleep_ms(uint32_t ms) { (void)ms; }
+uint32_t gfx_us(void) { return 0; }
 void arm11_timer_init(void);
 void klog(const char *s);
 

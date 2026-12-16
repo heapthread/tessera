@@ -14,6 +14,7 @@ static uint32_t now_ms;
  * counter VCount (0x54, if fake_vc) runs 0..~400 and wraps. */
 static uint32_t *fake_regs; static int fake_bit4, fake_vc, fake_pend; static uint32_t fake_period = 17;
 uint32_t gfx_ms(void) { return now_ms; }
+uint32_t gfx_us(void) { return now_ms * 1000u; }
 void gfx_sleep_ms(uint32_t ms)
 {
     uint32_t t = now_ms + (ms ? ms : 1);

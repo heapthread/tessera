@@ -118,6 +118,23 @@ void home_draw_top(gfx_t *g, const home_t *h)
     b[0] = 0; ui_catu(b, sizeof b, h->bot_ms); ui_cat(b, sizeof b, " ms"); ui_key_value(g, 274, 207, 106, "BOT DRAW", b, t->dim);
 }
 
+static void tenths(char *b, uint32_t n, uint32_t v) { ui_catu(b, n, v / 10u); ui_cat(b, n, "."); ui_catu(b, n, v % 10u); }
+
+/* two lines: worst frame of the last 2 s, split into time spent in primitives (ms). R = rounded shapes, REST = everything else */
+static void prof_line(gfx_t *g, int32_t x, int32_t y, const char *name, const uint32_t *p)
+{
+    const ui_theme_t *t = ui_theme;
+    char b[64]; uint32_t sum = 0;
+    for (int i = 0; i < GFX_PROF_N; i++) sum += p[i];
+    b[0] = 0; ui_cat(b, sizeof b, name); ui_cat(b, sizeof b, " WORST "); tenths(b, sizeof b, p[GFX_PROF_N]); ui_cat(b, sizeof b, " MS  RECTS "); ui_catu(b, sizeof b, p[GFX_PROF_N + 1]);
+    ui_cat(b, sizeof b, "  "); ui_catu(b, sizeof b, p[GFX_PROF_N + 2]); ui_cat(b, sizeof b, " KPX");
+    gfx_text(g, &gfx_font_small, x, y, t->text, b);
+    b[0] = 0; ui_cat(b, sizeof b, "FILL "); tenths(b, sizeof b, p[0]); ui_cat(b, sizeof b, " GRAD "); tenths(b, sizeof b, p[1]); ui_cat(b, sizeof b, " RND "); tenths(b, sizeof b, p[2]);
+    ui_cat(b, sizeof b, " TXT "); tenths(b, sizeof b, p[3]); ui_cat(b, sizeof b, " IMG "); tenths(b, sizeof b, p[4]);
+    gfx_text(g, &gfx_font_small, x, y + 13, t->dim, b);
+    (void)sum;
+}
+
 void home_draw_bottom(gfx_t *g, home_t *h)
 {
     const ui_theme_t *t = ui_theme;
@@ -159,14 +176,11 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         gfx_text(g, SM, 12, 115, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "FRONT "); ui_cath(b, sizeof b, h->fb_addr[0]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[1]);
         gfx_text(g, SM, 12, 138, t->dim, b);
-        b[0] = 0; ui_cat(b, sizeof b, "SPARE "); ui_cath(b, sizeof b, h->fb_addr[2]); ui_cat(b, sizeof b, " "); ui_cath(b, sizeof b, h->fb_addr[3]);
-        gfx_text(g, SM, 12, 151, t->dim, b);
         b[0] = 0; ui_cat(b, sizeof b, "VCOUNT MAX "); ui_catu(b, sizeof b, h->vmax); ui_cat(b, sizeof b, "  VIRQ LINE "); ui_catu(b, sizeof b, h->vline);
-        gfx_text(g, SM, 12, 164, t->dim, b);
-        gfx_text(g, NM, 12, 176, t->text, "Boot options");
-        gfx_text(g, SM, 12, 192, t->dim, "L: copy present  R: skip home  DOWN: no WC");
-        gfx_text(g, SM, 12, 205, t->dim, "A/X/Y/B/SELECT: as in M4");
-        gfx_text(g, SM, 12, 221, t->dim, "Sync code 40 = vcount ok, 10 = bit4 ok, 30 = off");
+        gfx_text(g, SM, 12, 151, t->dim, b);
+        prof_line(g, 12, 168, "BOT", h->pf_b);
+        prof_line(g, 12, 194, "TOP", h->pf_t);
+        gfx_text(g, SM, 12, 222, t->dim, "Sync 40 vcount ok, 10 bit4 ok");
         return;
     }
     ui_titlebar(g, "Home", "A: open");
@@ -274,6 +288,7 @@ int home_dirty_bottom(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
     if (c->page == HOME_PAGE_ABOUT) {
         if (p->late != c->late || p->late_heavy != c->late_heavy || p->worst_ms != c->worst_ms || p->fallbacks_top != c->fallbacks_top || p->fallbacks_bot != c->fallbacks_bot || p->wf_draw != c->wf_draw || p->wf_bot != c->wf_bot || p->wf_pres != c->wf_pres)
             { o[0] = (gfx_rect_t){ 0, 82, 320, 48 }; return 1; }
+        for (int i = 0; i < HOME_PF_N; i++) if (p->pf_b[i] != c->pf_b[i] || p->pf_t[i] != c->pf_t[i]) { o[0] = (gfx_rect_t){ 0, 164, 320, 54 }; return 1; }
         return 0;
     }
     if (p->top != c->top) { o[0] = (gfx_rect_t){ 8, 36, 304, 176 }; return 1; }      /* list scrolled: repaint the list area */

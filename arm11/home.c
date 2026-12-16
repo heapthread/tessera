@@ -4,6 +4,7 @@
 #include "kmon.h"
 #include "hw/lcd.h"
 #include "hw/hid.h"
+#include "hw/mpcore.h"
 #include "parse.h"
 #include "../gfx/home_view.h"
 #include "../kernel/vm.h"
@@ -16,6 +17,13 @@ extern volatile int gfx_home_active;
 void screens_set_front(const fb_t *t, const fb_t *b);
 
 uint32_t gfx_ms(void) { return arm11_ms; }
+/* microseconds: millisecond count plus the private timer's position inside the current millisecond (it counts down from LOAD) */
+uint32_t gfx_us(void)
+{
+    uint32_t m, c;
+    do { m = arm11_ms; c = PTIMER_CTR; } while (m != arm11_ms);
+    return m * 1000u + (((PTIMER_TICKS_PER_MS - 1u) - c) * ((1000u << 20) / PTIMER_TICKS_PER_MS) >> 20);
+}
 void gfx_sleep_ms(uint32_t ms) { thread_sleep(ms); }
 
 #define VRAM_BASE 0x18000000u
@@ -95,6 +103,7 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
     uint32_t prev = keys(), fps_t0 = arm11_ms, fps_n = 0, slow_t0 = 0, win_t0 = arm11_ms, last_t0 = 0, w_max = 0, late = 0, late_heavy = 0, wf_d = 0, wf_b = 0, wf_p = 0;
     uint32_t lv_wait = 0, lv_draw = 0, lv_pres = 0, lv_bot = 0, lv_px = 0, lv_frame = 0, lv_fps = 0;
     extern volatile uint32_t arm11_sec;
+    uint32_t pt[GFX_PROF_N + 3], pb[GFX_PROF_N + 3], wt[GFX_PROF_N + 3] = { 0 }, wb[GFX_PROF_N + 3] = { 0 };
 
     while (!quit) {
         uint32_t t0 = arm11_ms;
@@ -104,8 +113,10 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
             if (iv >= 19u) { late++; if (lv_draw + lv_bot >= 14u) late_heavy++; }
         }
         last_t0 = t0;
-        if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; h.wf_draw = wf_d; h.wf_bot = wf_b; h.wf_pres = wf_p; w_max = 0; }
+        if ((uint32_t)(t0 - win_t0) >= 2000u) { win_t0 = t0; h.worst_ms = w_max; h.wf_draw = wf_d; h.wf_bot = wf_b; h.wf_pres = wf_p; w_max = 0;
+            for (int q = 0; q < GFX_PROF_N + 3; q++) { h.pf_b[q] = wb[q]; h.pf_t[q] = wt[q]; wb[q] = 0; wt[q] = 0; } }
         gfx_begin(&gt);
+        for (int q = 0; q < GFX_PROF_N; q++) gfx_prof_us[q] = 0;
         uint32_t t1 = arm11_ms;
         lv_wait = t1 - t0;
         h.ms = t0; h.sec = arm11_sec; h.frame++;
@@ -126,6 +137,13 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         }
         gfx_noclip(&gt);
         lv_px = area(todo, m);
+        {   /* profile of this frame's top draw; keep the worst of the 2 s window */
+            uint32_t q;
+            for (q = 0; q < GFX_PROF_N; q++) pt[q] = gfx_prof_us[q] / 100u;
+            pt[GFX_PROF_N] = (arm11_ms - t1) * 10u; pt[GFX_PROF_N + 1] = (uint32_t)m; pt[GFX_PROF_N + 2] = (uint32_t)lv_px / 1000u;
+            if (pt[GFX_PROF_N] >= wt[GFX_PROF_N]) for (q = 0; q < GFX_PROF_N + 3; q++) wt[q] = pt[q];
+            for (q = 0; q < GFX_PROF_N; q++) gfx_prof_us[q] = 0;
+        }
         uint32_t t2 = arm11_ms;
         lv_draw = t2 - t1;
 
@@ -141,6 +159,12 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
         gfx_noclip(&gb);
         shown_b = h;
         lv_bot = arm11_ms - tb;
+        {
+            uint32_t q;
+            for (q = 0; q < GFX_PROF_N; q++) pb[q] = gfx_prof_us[q] / 100u;
+            pb[GFX_PROF_N] = lv_bot * 10u; pb[GFX_PROF_N + 1] = (uint32_t)mb; pb[GFX_PROF_N + 2] = (uint32_t)area(todob, mb) / 1000u;
+            if (pb[GFX_PROF_N] >= wb[GFX_PROF_N]) for (q = 0; q < GFX_PROF_N + 3; q++) wb[q] = pb[q];
+        }
 
         uint32_t t3 = arm11_ms;
         gfx_present_rects(&gt, cur, n);

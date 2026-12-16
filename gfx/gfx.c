@@ -7,6 +7,15 @@
 #define PDC_VIRQ    0x40u        /* 3dbrew: V interrupt timing (read for diagnostics only) */
 
 int gfx_vsync_allowed = 1;
+
+/* ---- per-primitive profiling: time spent inside the outermost primitive call, by kind (microseconds, see gfx_us) ---- */
+uint32_t gfx_prof_us[GFX_PROF_N];
+static int prof_depth;
+typedef struct { uint32_t t; int k, outer; } prof_t;
+static prof_t prof_start(int k) { prof_t p; p.k = k; p.outer = prof_depth++ == 0; p.t = p.outer ? gfx_us() : 0; return p; }
+static void prof_end(prof_t *p) { prof_depth--; if (p->outer) gfx_prof_us[p->k] += gfx_us() - p->t; }
+#define PROF(k) prof_t _pf __attribute__((cleanup(prof_end))) = prof_start(k)
+
 void (*gfx_pdc_write_hook)(volatile uint32_t *regs, uint32_t off, uint32_t val);   /* host test: models write-1-to-clear */
 static void pdc_write(volatile uint32_t *regs, uint32_t off, uint32_t v)
 {
@@ -359,12 +368,14 @@ uint32_t gfx_getpixel(const gfx_t *g, int32_t x, int32_t y)
 
 void gfx_fill(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb)
 {
+    PROF(0);
     int32_t x1 = imin(x + w, g->cx1), y1 = imin(y + h, g->cy1);
     x = imax(x, g->cx0); y = imax(y, g->cy0);
     if (x >= x1 || y >= y1) return;
     fb_fill_rect(&g->fb, x, y, x1 - x, y1 - y, rgb);
 }
-void gfx_clear(gfx_t *g, uint32_t rgb) { fb_fill_rect(&g->fb, 0, 0, (int32_t)g->fb.width, (int32_t)g->fb.height, rgb); }
+void gfx_clear(gfx_t *g, uint32_t rgb) {
+    PROF(0); fb_fill_rect(&g->fb, 0, 0, (int32_t)g->fb.width, (int32_t)g->fb.height, rgb); }
 void gfx_hline(gfx_t *g, int32_t x, int32_t y, int32_t w, uint32_t rgb) { gfx_fill(g, x, y, w, 1, rgb); }
 void gfx_vline(gfx_t *g, int32_t x, int32_t y, int32_t h, uint32_t rgb) { gfx_fill(g, x, y, 1, h, rgb); }
 void gfx_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb)
@@ -376,6 +387,7 @@ void gfx_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rg
 
 void gfx_fill_alpha(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rgb, uint32_t a)
 {
+    PROF(0);
     if (a >= 255) { gfx_fill(g, x, y, w, h, rgb); return; }
     if (a == 0) return;
     int32_t x1 = imin(x + w, g->cx1), y1 = imin(y + h, g->cy1);
@@ -393,6 +405,7 @@ void gfx_fill_alpha(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32
 
 void gfx_vgradient(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t top, uint32_t bottom)
 {
+    PROF(1);
     if (h <= 0) return;
     int32_t x0 = imax(x, g->cx0), x1 = imin(x + w, g->cx1), y0 = imax(y, g->cy0), y1 = imin(y + h, g->cy1);
     if (x0 >= x1 || y0 >= y1 || y1 - y0 > 256) return;
@@ -442,6 +455,7 @@ static int32_t isqrt_i(int32_t v) { int32_t r = 0; while ((r + 1) * (r + 1) <= v
 
 void gfx_disc(gfx_t *g, int32_t cx, int32_t cy, int32_t r, uint32_t rgb)
 {
+    PROF(2);
     for (int32_t dy = -r; dy <= r; dy++) {
         int32_t hw = isqrt_i(r * r + r - dy * dy);          /* +r: slightly rounder at small radii */
         gfx_fill(g, cx - hw, cy + dy, 2 * hw + 1, 1, rgb);
@@ -457,6 +471,7 @@ static int32_t corner_inset(int32_t r, int32_t dy)
 }
 void gfx_round_fill(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgb)
 {
+    PROF(2);
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
     if (r <= 0) { gfx_fill(g, x, y, w, h, rgb); return; }
@@ -469,6 +484,7 @@ void gfx_round_fill(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32_
 }
 void gfx_round_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgb)
 {
+    PROF(2);
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
     if (r <= 1) { gfx_frame(g, x, y, w, h, rgb); return; }
@@ -486,6 +502,7 @@ void gfx_round_frame(gfx_t *g, int32_t x, int32_t y, int32_t w, int32_t h, int32
 
 void gfx_blit_argb(gfx_t *g, int32_t x, int32_t y, const uint32_t *src, int32_t w, int32_t h)
 {
+    PROF(4);
     for (int32_t j = 0; j < h; j++) {
         int32_t py = y + j;
         if (py < g->cy0 || py >= g->cy1) continue;
@@ -502,6 +519,7 @@ void gfx_blit_argb(gfx_t *g, int32_t x, int32_t y, const uint32_t *src, int32_t 
 
 void gfx_blit_mask1(gfx_t *g, int32_t x, int32_t y, const uint8_t *bits, int32_t w, int32_t h, uint32_t rgb)
 {
+    PROF(4);
     int32_t rb = (w + 7) >> 3;
     for (int32_t j = 0; j < h; j++)
         for (int32_t i = 0; i < w; i++)
@@ -527,6 +545,7 @@ void gfx_text_bg_off(gfx_t *g) { g->use_bg = 0; }
 
 int32_t gfx_text(gfx_t *g, const gfx_font_t *f, int32_t x, int32_t y, uint32_t rgb, const char *s)
 {
+    PROF(3);
     int32_t base = y + f->ascent;
     for (; *s; s++) {
         const gfx_glyph_t *gl = glyph(f, (unsigned char)*s);

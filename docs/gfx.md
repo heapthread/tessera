@@ -73,3 +73,8 @@ Touch widgets (needs the codec started, M2 code owns that for now), icons/images
 - Removed the VBlank-flag method and the PDC 0x74 unmask (it never worked on hardware and poked a register for nothing).
 - New optional sync: VCount (PDC 0x54) wrap detection. Read-only, probe-verified (needs 2 wraps 12..22 ms apart), 60 ms watchdog falls
   back to the 18 ms timed wait. About shows method, probe code (40 vcount ok, 10 bit4 ok, 4112 style = both failed), VCOUNT MAX and VIRQ LINE.
+
+## Round 6: on-screen profiler
+a2edfa8 hardware: idle 52, moving 28, LATE 372/90 s. About now shows the worst top and bottom frame of the last 2 s split into
+time inside primitives (FILL, GRAD, RND = rounded shapes, TXT, IMG; tenths of ms, measured with the private timer, `gfx_us`),
+plus rect count and redrawn kpx. Primitives are timed outermost-only via `PROF()` in gfx.c.

@@ -7,11 +7,13 @@ enum { HOME_PAGE_MENU = 0, HOME_PAGE_GFX = 1, HOME_PAGE_ABOUT = 2 };
 enum { HOME_ITEM_SD = 0, HOME_ITEM_MONITOR, HOME_ITEM_GFX, HOME_ITEM_THEME, HOME_ITEM_PRESENT, HOME_ITEM_FASTMEM, HOME_ITEM_VSYNC, HOME_ITEM_ABOUT, HOME_ITEM_COUNT };
 
 #define HOME_BENCH_N 7
+#define HOME_PF_N (GFX_PROF_N + 3)
 typedef struct {
     uint32_t ms, sec, frame, fps, frame_ms, present_ms;
     uint32_t wait_ms, draw_ms, bot_ms, dirty_px;   /* last frame: waiting for the old front buffer, drawing, bottom screen, redrawn pixels */
     uint32_t worst_ms, late;               /* worst frame interval over the last 2 s; frames since start that took >= 19 ms */
     int vsync;                             /* top screen: how flips are confirmed: 0 timed, 1 PDC bit 4, 3 VCount wrap */
+    uint32_t pf_b[GFX_PROF_N + 3], pf_t[GFX_PROF_N + 3];   /* worst bottom / top frame of the last 2 s, tenths of ms: fill grad round text blit, total, rects, kpx */
     uint32_t vmax, vline;                  /* top screen VCount maximum and V interrupt timing register, diagnostics */
     int vsync_bot, probe_top, probe_bot;   /* diagnostics, see gfx.c probe codes */
     uint32_t fallbacks_top, fallbacks_bot, late_heavy;   /* late_heavy: late frames in which draw+bottom took 14 ms or more */

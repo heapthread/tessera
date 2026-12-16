@@ -44,6 +44,7 @@ uint32_t gfx_ms(void);
 uint32_t gfx_us(void);                         /* microsecond clock, provided by the platform; only used for profiling */
 #define GFX_PROF_N 5                           /* 0 fill, 1 gradient, 2 round/disc, 3 text, 4 blit */
 extern uint32_t gfx_prof_us[GFX_PROF_N];
+extern int gfx_opt_fasttext, gfx_opt_settle2;   /* experiments, default off */
 void gfx_sleep_ms(uint32_t ms);
 
 /* --- setup ---------------------------------------------------------------------------------------------------- */

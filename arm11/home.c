@@ -209,6 +209,8 @@ void home_run(fb_t *top_out, fb_t *bot_out, int allow_hwflip, int fastmem)
                     gfx_set_vsync(&gt, gfx_vsync_allowed); gfx_set_vsync(&gb, gfx_vsync_allowed);
                     h.vsync = gt.method; h.vsync_bot = gb.method; h.probe_top = gt.probe_code; h.probe_bot = gb.probe_code; h.vmax = gt.vmax; h.vline = gt.vline; full_n = 1; full_b = 1;
                     break;
+                case HOME_ITEM_FASTTEXT: gfx_opt_fasttext = !gfx_opt_fasttext; full_b = 1; full_n = 1; break;
+                case HOME_ITEM_SETTLE2: gfx_opt_settle2 = !gfx_opt_settle2; full_b = 1; full_n = 1; break;
                 case HOME_ITEM_ABOUT: h.page = HOME_PAGE_ABOUT; break;
                 }
             }

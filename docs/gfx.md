@@ -85,3 +85,8 @@ plus rect count and redrawn kpx. Primitives are timed outermost-only via `PROF()
   blend and halfword stores down contiguous columns.
 - VCount settle: a slow frame can skip over the counter wrap (counter back past the old value), which made the bottom screen wait
   60 ms and fall back. Now one refresh after the request counts as settled; only a counter that is not moving at all disables the method.
+
+## Round 8
+0cc54dd was a regression on hardware (idle 54, 303 late/55 s; scrolling 20 fps) versus 2fb64e1 (60 idle, 47 scrolling). Both 0cc54dd
+changes are now runtime toggles, default OFF (= 2fb64e1 behaviour): menu "Fast text" (`gfx_opt_fasttext`) and "New settle"
+(`gfx_opt_settle2`). The animated logo on the top screen is now static, so the idle top screen only redraws the clock and stat cards.

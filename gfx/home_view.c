@@ -1,6 +1,6 @@
 #include "home_view.h"
 
-const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "About Tessera" };
+const char *const home_items[HOME_ITEM_COUNT] = { "SD card browser", "Kernel monitor", "Graphics test", "Theme: dark", "Present: hw flip", "Fast VRAM: on", "VSync: timed", "Fast text: off", "New settle: off", "About Tessera" };
 
 #define SM (&gfx_font_small)
 #define NM (&gfx_font_normal)
@@ -72,7 +72,7 @@ void home_draw_top(gfx_t *g, const home_t *h)
         return;
     }
     if (h->page == HOME_PAGE_ABOUT) {
-        logo(g, 20, 48, h->ms);
+        logo(g, 20, 48, 0);
         gfx_text(g, TT, 132, 44, t->text, "Tessera");
         gfx_text(g, NM, 132, 76, t->dim, "A bare-metal OS for the 3DS");
         gfx_text(g, SM, 132, 100, t->text, "Boots from the SD card via a .firm file.");
@@ -82,7 +82,7 @@ void home_draw_top(gfx_t *g, const home_t *h)
         gfx_text(g, SM, 20, 176, t->dim, "Next: M6 launcher shell and ELF loader.");
         return;
     }
-    logo(g, 18, 44, h->ms);
+    logo(g, 18, 44, 0);   /* static: an animated logo kept the top screen redrawing every frame */
     gfx_text(g, TT, 130, 40, t->text, "Tessera");
     gfx_text(g, NM, 130, 70, t->dim, "custom OS for the Nintendo 3DS");
     int32_t bx = 130;
@@ -191,6 +191,8 @@ void home_draw_bottom(gfx_t *g, home_t *h)
         ui_cat(items[i], sizeof items[i], i == HOME_ITEM_THEME ? (ui_theme == &ui_theme_dark ? "Theme: dark" : "Theme: light")
                                          : i == HOME_ITEM_PRESENT ? (h->mode_top[0] == 'H' ? "Present: hw flip" : "Present: copy")
                                          : i == HOME_ITEM_FASTMEM ? (h->fastmem ? "Fast VRAM: on" : "Fast VRAM: off")
+                                         : i == HOME_ITEM_FASTTEXT ? (gfx_opt_fasttext ? "Fast text: on" : "Fast text: off")
+                                         : i == HOME_ITEM_SETTLE2 ? (gfx_opt_settle2 ? "New settle: on" : "New settle: off")
                                          : i == HOME_ITEM_VSYNC ? (h->vsync == 1 ? "VSync: bit4" : h->vsync == 3 ? "VSync: vcount" : "VSync: timed") : home_items[i]);
         ptr[i] = items[i];
     }
@@ -253,8 +255,7 @@ int home_dirty_top(const home_t *p, const home_t *c, int full, gfx_rect_t *o)
         n = add(o, n, 12, 208, 190, 10);                                        /* progress bar */
         return n;
     }
-    if (c->page == HOME_PAGE_ABOUT) { n = add(o, n, 18, 44, 98, 98); return n; }   /* logo */
-    n = add(o, n, 16, 42, 96, 96);                                               /* logo */
+    if (c->page == HOME_PAGE_ABOUT) return n;
     if (p->fps != c->fps || p->frame_ms != c->frame_ms || p->present_ms != c->present_ms || p->draw_ms != c->draw_ms ||
         p->wait_ms != c->wait_ms || p->dirty_px != c->dirty_px || p->worst_ms != c->worst_ms || p->late != c->late)
         n = add(o, n, 14, 164, 118, 64);                                         /* display card values */

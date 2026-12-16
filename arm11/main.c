@@ -29,6 +29,7 @@ static int have_top;
 #include "kmon.h"
 
 volatile int pxi_link_up;
+uint32_t kinfo_pool_base;
 
 /* Kernel panic: red top screen with what we know, PXI sync byte tells the ARM9 side. Never returns. */
 void kpanic(const char *why, uint32_t a, uint32_t b, uint32_t c, const char *thread)
@@ -464,6 +465,20 @@ static void app_main(void *arg)
     }
 }
 
+/* Heartbeat in the top-right corner: proves timer IRQ + scheduler are alive; shows seconds, self-tests started, PXI link state. */
+static void hb_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        char t[32], b[12]; t[0] = 0;
+        cat(t, sizeof t, "HB "); fmt_u32(b, arm11_ms >> 8); cat(t, sizeof t, b);
+        cat(t, sizeof t, " K"); fmt_u32(b, ktest_count); cat(t, sizeof t, b);
+        cat(t, sizeof t, pxi_link_up ? " L1" : " L0");
+        if (have_top) { fb_rect(&top, 300, 0, 100, 9, BG); text_draw(&top, 302, 1, 1, 0x80FF80, t); }
+        thread_sleep(250);
+    }
+}
+
 /* ---- boot: framebuffers, MMU, interrupts, scheduler, then the old main flow as a thread ---- */
 void arm11_main(void)
 {
@@ -481,31 +496,47 @@ void arm11_main(void)
     /* Hold B while booting: D-cache stays off (safe mode). Default: D-cache on, pool memory cached. */
     int dcache = !(hid_pressed(HID_PAD) & KEY_B);
 
-    /* FCRAM pool sanity check before the MMU hides the hardware: write/read a pattern with caches off */
-    {
-        volatile uint32_t *m = (volatile uint32_t *)PLAT_POOL_BASE;
+    /* The bootloader's framebuffers may sit anywhere in FCRAM (M4 first hardware run: the top framebuffer overlapped the old fixed
+     * pool, whose cached pages hid half of the text). Choose the pool as the first 16 MiB window, 1 MiB aligned in FCRAM, that
+     * keeps 1 MiB clear of both framebuffers. */
+    uint32_t pool_base = 0;
+    for (uint32_t cand = 0x21000000u; cand <= 0x27000000u - PLAT_POOL_BYTES; cand += 0x01000000u) {
+        int clash = 0;
+        const fb_t *f[2] = { &top, &bot };
+        for (int k = 0; k < 2; k++) {
+            if (!f[k]->base) continue;
+            uint32_t s0 = (uint32_t)(uintptr_t)f[k]->base, e0 = s0 + f[k]->stride * f[k]->width;
+            if (s0 < cand + PLAT_POOL_BYTES + 0x100000u && e0 + 0x100000u > cand) clash = 1;
+        }
+        if (!clash) { pool_base = cand; break; }
+    }
+    if (!pool_base) kpanic("NO FCRAM WINDOW FOR POOL", 0, 0, 0, "BOOT");
+    kinfo_pool_base = pool_base;
+    {   /* pattern test with the MMU off */
+        volatile uint32_t *m = (volatile uint32_t *)pool_base;
         int ok = 1;
         for (uint32_t i = 0; i < 1024; i++) m[i] = 0xA5A50000u ^ (i * 0x9E37u);
         for (uint32_t i = 0; i < 1024; i++) if (m[i] != (0xA5A50000u ^ (i * 0x9E37u))) ok = 0;
-        if (!ok) kpanic("FCRAM POOL NOT USABLE", PLAT_POOL_BASE, 0, 0, "BOOT");
+        if (!ok) kpanic("FCRAM POOL NOT USABLE", pool_base, 0, 0, "BOOT");
     }
 
     /* framebuffers may live outside the standard regions: map the sections they are in (strongly ordered, as before) */
     if (have_top) { vm_map_section((uint32_t)(uintptr_t)top.base); vm_map_section((uint32_t)(uintptr_t)top.base + top.stride * top.width - 1u); }
     if (have_bot) { vm_map_section((uint32_t)(uintptr_t)bot.base); vm_map_section((uint32_t)(uintptr_t)bot.base + bot.stride * bot.width - 1u); }
 
-    static const vm_plat_t plat = {
+    const vm_plat_t plat = {
         .sec = { { 0x10000000u, 128 }, { 0x18000000u, 6 }, { 0x20000000u, 128 } },   /* IO, VRAM, FCRAM (Old 3DS size) */
         .so_base = PLAT_SO_BASE, .so_end = PLAT_SO_END,
-        .pool_base = PLAT_POOL_BASE, .pool_pages = PLAT_POOL_PAGES,
+        .pool_base = pool_base, .pool_pages = PLAT_POOL_PAGES,
     };
     vm_init(&plat, dcache);
     gic_init();
     arm11_timer_init();
     pxi_hw_init();
-    pa_init(PLAT_POOL_BASE, PLAT_POOL_PAGES);
+    pa_init(pool_base, PLAT_POOL_PAGES);
     sched_init();
     kthread_create("app", app_main, 0, PRIO_NORMAL, 8, 1);        /* 32 KiB stack */
+    kthread_create("hb", hb_thread, 0, 6, 2, 1);
     kthread_create("ktest", ktest_thread, 0, 5, 4, 1);
     sched_start();
     __asm__ volatile("cpsie i");

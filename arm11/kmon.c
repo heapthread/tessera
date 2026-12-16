@@ -12,6 +12,7 @@
 #include "../kernel/vm.h"
 
 extern volatile uint32_t arm11_ms;
+extern uint32_t kinfo_pool_base;
 #define BG 0x101030
 #define BOT_BG 0x202020
 
@@ -67,6 +68,8 @@ void kmon_run(const fb_t *top, const fb_t *bot)
             t[0] = 0; cat(t, sizeof t, "PXI IRQS "); catu(t, sizeof t, pxi_stats.irqs); cat(t, sizeof t, " ERR "); catu(t, sizeof t, pxi_stats.fifo_errors);
             cat(t, sizeof t, " STALE "); catu(t, sizeof t, pxi_stats.stale);
             tl(bot, BOT_BG, 46, 1, 0xC0FFC0, t);
+            t[0] = 0; cat(t, sizeof t, "POOL "); { char h[12]; fmt_hex32(h, kinfo_pool_base); cat(t, sizeof t, h); cat(t, sizeof t, " FB "); fmt_hex32(h, (uint32_t)(uintptr_t)top->base); cat(t, sizeof t, h); cat(t, sizeof t, " "); fmt_hex32(h, (uint32_t)(uintptr_t)bot->base); cat(t, sizeof t, h); }
+            tl(bot, BOT_BG, 52, 1, 0xC0FFC0, t);
             tl(bot, BOT_BG, 62, 1, 0xFFFF80, "THREAD       ST PRIO MODE  CPU MS");
             uint32_t row = 0;
             for (uint32_t i = 0; i < MAX_THREADS && row < 15; i++) {

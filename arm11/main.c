@@ -32,12 +32,14 @@ volatile int pxi_link_up;
 
 /* Progress bar on the top screen, bottom row: square n lit = stage n reached (0 fb, 1 pool test, 2 MMU on, 3 GIC, 4 timer, 5 PXI hw,
  * 6 sched init, 7 threads created, 8 IRQs on, 9 first thread runs, 10 first IRQ taken, 11 tick 1 ms, 12 tick 100 ms, 13 tick 1 s,
- * 14 app thread, 15 PXI attached). Plain pixel writes, no dependency on the scheduler. */
+ * 14 app thread, 15 PXI attached; row 2 (yellow): 16+k = self-test k started, 30/31 = tick 250/500 ms; row 3 (red): 32 user fault
+ * handled, 33 first syscall, 34 self-tests finished). Plain pixel writes, no dependency on the scheduler. */
 void dbg_mark(uint32_t n)
 {
     /* drawn right of centre on the top screen (the left half was found clipped on hardware) and on the bottom screen too */
-    if (have_top) fb_rect(&top, 200 + 11 * n, 226, 9, 9, 0x20FF20);
-    if (bot.base) fb_rect(&bot, 100 + 13 * n, 226, 10, 10, 0x20FF20);
+    uint32_t row = n >> 4, k = n & 15u, y = 226 - 12 * row, col = row == 0 ? 0x20FF20 : row == 1 ? 0xFFFF20 : 0xFF2020;
+    if (have_top) fb_rect(&top, 200 + 11 * k, y, 9, 9, col);
+    if (bot.base) fb_rect(&bot, 100 + 13 * k, y, 10, 10, col);
 }
 uint32_t kinfo_pool_base;
 
@@ -557,7 +559,7 @@ void arm11_main(void)
     dbg_mark(6);
     kthread_create("app", app_main, 0, PRIO_NORMAL, 8, 1);        /* 32 KiB stack */
     kthread_create("hb", hb_thread, 0, 6, 2, 1);
-    kthread_create("ktest", ktest_thread, 0, 5, 4, 1);
+    if (!(hid_pressed(HID_PAD) & KEY_X)) kthread_create("ktest", ktest_thread, 0, 5, 4, 1);   /* hold X at boot: no self-tests (isolation) */
     dbg_mark(7);
     sched_start();
     __asm__ volatile("cpsie i");

@@ -59,6 +59,8 @@ void sched_tick(void)
     if (arm11_ms == 1) dbg_mark(11);
     if (arm11_ms == 100) dbg_mark(12);
     if (arm11_ms == 1000) dbg_mark(13);
+    if (arm11_ms == 250) dbg_mark(30);
+    if (arm11_ms == 500) dbg_mark(31);
     if (!started) return;
     cur->cpu_ticks++;
     for (uint32_t i = 0; i < MAX_THREADS; i++) {
@@ -99,6 +101,7 @@ uint32_t *fault_c(uint32_t type, uint32_t *f)   /* f[0]=spsr f[1..13]=r0-r12 f[1
     if ((f[0] & 0x1Fu) != 0x10u || !started || cur->prio == PRIO_IDLE)
         kpanic(vm_in_guard(addr) ? "KERNEL STACK OVERFLOW (GUARD PAGE)" : type == FK_DABT ? "KERNEL DATA ABORT" : type == FK_PABT ? "KERNEL PREFETCH ABORT" : "KERNEL UNDEFINED INSTRUCTION",
                f[14], addr, st, cur ? cur->name : "?");
+    dbg_mark(32);
     thread_t *c = cur;
     c->fault_kind = type; c->fault_addr = addr; c->fault_status = st; c->fault_pc = f[14];
     nfault++;

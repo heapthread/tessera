@@ -42,7 +42,7 @@ static uint32_t udiv(uint32_t n, uint32_t d)
 static ktest_res_t *cur_t;
 static uint32_t npass, nfail;
 
-static void begin(const char *name) { cur_t = &ktest_res[ktest_count]; cur_t->name = name; cur_t->info[0] = 0; cur_t->st = KT_RUNNING; ktest_count++; }
+static void begin(const char *name) { cur_t = &ktest_res[ktest_count]; cur_t->name = name; cur_t->info[0] = 0; cur_t->st = KT_RUNNING; dbg_mark(16 + (ktest_count & 15u)); ktest_count++; }
 static void finish(int ok)
 {
     cur_t->st = ok < 0 ? KT_SKIP : ok ? KT_PASS : KT_FAIL;
@@ -305,6 +305,7 @@ void ktest_thread(void *arg)
     { char inf[30]; inf[0] = 0; int r = ktest_hw(inf); uint32_t i = 0; while (inf[i] && i < 29) { cur_t->info[i] = inf[i]; i++; } cur_t->info[i] = 0; finish(r); }
     klog("KTEST: DONE pass="); { char b[12]; fmt_u32(b, npass); klog(b); klog(" fail="); fmt_u32(b, nfail); klog(b); klog("\n"); }
     (void)udiv;
+    dbg_mark(34);
     ktest_done = 1 + nfail;       /* 1 = all passed, >1 = failures */
 }
 

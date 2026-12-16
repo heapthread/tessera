@@ -8,6 +8,8 @@ extern void klog_putc(char c);
 /* Called from the SVC entry with the user thread's frame (r0 at [2], r7 at [9]); result goes back into r0. */
 void syscall_c(uint32_t *f)
 {
+    static int first;
+    if (!first) { first = 1; dbg_mark(33); }
     uint32_t n = f[9], a0 = f[2], ret = 0;
     switch (n) {
     case SYS_EXIT:  thread_exit(a0);
